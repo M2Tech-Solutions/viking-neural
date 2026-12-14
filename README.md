@@ -5,6 +5,12 @@ interactive tridimensionnelle, dans un style « réseau neuronal » : nœuds
 lumineux sur fond noir, arêtes fines, codes HUD, navigation orbitale et
 panneau d'inspection avec lecture complète.
 
+![Carte neuronale de la mémoire OpenViking — 300 nœuds, 441 liens, légende par type et HUD « carte partielle »](screenshot.png)
+
+*Capture réelle : la mémoire du bureau en 300 nœuds et 441 liens, avec la
+légende par type de nœud et le HUD (recherche, comptes, avis « carte
+partielle »).*
+
 ## Ce que fait le plugin
 
 - Un onglet « Mémoire neuronale » sur le tableau de bord.
