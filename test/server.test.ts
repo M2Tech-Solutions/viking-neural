@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test"
 import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { joinChildUri, parseListText } from "../server/server.ts"
 
 const PORT = 48213 // hors 4740-4759
 const TOKEN = "test-page-token-1"
@@ -18,6 +19,13 @@ const FIXTURE = [
     modTime: "2026-12-01T00:00:00.000Z",
   },
 ]
+
+// Arborescence au nouveau format « list » (texte ligne-à-ligne, passerelle ≥ 1.27).
+const LISTING: Record<string, { name: string; isDir: boolean }[]> = {
+  "viking://": [{ name: "user", isDir: true }, { name: "resources", isDir: true }],
+  "viking://user": [{ name: "memo.md", isDir: false }],
+  "viking://resources": [],
+}
 
 let home = ""
 let mock: Bun.Server | undefined
@@ -43,12 +51,24 @@ beforeAll(async () => {
         })
       }
       if (body.method === "notifications/initialized") return new Response(null, { status: 202 })
-      if (body.method === "tools/call" && body.params?.name === "tree" && session === "sess-test") {
+      if (body.method === "tools/call" && body.params?.name === "list" && session === "sess-test") {
+        const args = body.params.arguments as { uri?: string; offset?: number }
+        const lines = LISTING[args?.uri ?? ""] ?? []
+        const offset = Math.max(0, Math.round(Number(args?.offset ?? 0)))
+        const page = lines.slice(offset, offset + 100)
+        const text = page.length
+          ? page
+              .map((e) => `[${e.isDir ? "dir" : "file"}] ${e.name}`)
+              .join("\n") +
+            (offset + 100 < lines.length
+              ? "\n(more entries available; use offset and limit to view the next page)"
+              : "")
+          : `(no entries under ${args?.uri ?? ""})`
         return new Response(
           JSON.stringify({
             jsonrpc: "2.0",
             id: body.id ?? 0,
-            result: { content: [{ type: "text", text: JSON.stringify(FIXTURE) }] },
+            result: { content: [{ type: "text", text }] },
           }),
           { headers: { "content-type": "application/json" } },
         )
@@ -146,6 +166,110 @@ describe("serveur de page", () => {
     expect((await fetch(url("/api/graph?refresh=1&x=1"))).status).toBe(401)
   })
 
+  test("passerelle sans « list » (arbre JSON historique) : repli sur « tree »", async () => {
+    const portL = 48216 // hors 4740-4759
+    const homeL = await mkdtemp(join(tmpdir(), "vn-legacy-"))
+    const legacy = Bun.serve({
+      port: 0,
+      fetch: async (req: Request) => {
+        let body: { id?: number; method?: string; params?: { name?: string } } = {}
+        try {
+          body = (await req.json()) as typeof body
+        } catch {
+          return new Response("bad json", { status: 400 })
+        }
+        const session = req.headers.get("mcp-session-id") ?? ""
+        if (body.method === "initialize") {
+          return new Response(JSON.stringify({ jsonrpc: "2.0", id: body.id ?? 0, result: {} }), {
+            headers: { "content-type": "application/json", "mcp-session-id": "sess-legacy" },
+          })
+        }
+        if (body.method === "notifications/initialized") return new Response(null, { status: 202 })
+        if (body.method === "tools/call" && session === "sess-legacy") {
+          if (body.params?.name === "list") {
+            return new Response(
+              JSON.stringify({
+                jsonrpc: "2.0",
+                id: body.id ?? 0,
+                error: { message: "Unknown tool: list" },
+              }),
+              { status: 400, headers: { "content-type": "application/json" } },
+            )
+          }
+          if (body.params?.name === "tree") {
+            return new Response(
+              JSON.stringify({
+                jsonrpc: "2.0",
+                id: body.id ?? 0,
+                result: { content: [{ type: "text", text: JSON.stringify(FIXTURE) }] },
+              }),
+              { headers: { "content-type": "application/json" } },
+            )
+          }
+        }
+        return new Response(
+          JSON.stringify({ jsonrpc: "2.0", id: body.id ?? 0, error: { message: "mock_unknown" } }),
+          { status: 400, headers: { "content-type": "application/json" } },
+        )
+      },
+    })
+    const procL = Bun.spawn(["bun", "run", new URL("../server/server.ts", import.meta.url).pathname], {
+      env: {
+        ...process.env,
+        HOME: homeL,
+        OPEN_BOT_PAGE_PORT: String(portL),
+        OPEN_BOT_PAGE_TOKEN: TOKEN,
+        OPENVIKING_URL: `http://127.0.0.1:${legacy.port}`,
+        OPENVIKING_API_KEY: "mock-key",
+      },
+      stdout: "ignore",
+      stderr: "ignore",
+    })
+    try {
+      let up = false
+      for (let i = 0; i < 50 && !up; i++) {
+        up = await fetch(`http://127.0.0.1:${portL}/healthz`).then((r) => r.ok).catch(() => false)
+        if (!up) await new Promise((r) => setTimeout(r, 100))
+      }
+      expect(up).toBe(true)
+      const res = await fetch(`http://127.0.0.1:${portL}/api/graph`, { headers: auth })
+      expect(res.status).toBe(200)
+      const data = (await res.json()) as { ok: boolean; graph: { nodes: { id: string }[] } }
+      expect(data.ok).toBe(true)
+      expect(data.graph.nodes.map((n) => n.id)).toContain("viking://user/memo.md")
+    } finally {
+      procL.kill()
+      legacy.stop(true)
+      if (homeL.startsWith(tmpdir())) await rm(homeL, { recursive: true, force: true })
+    }
+  })
+})
+
+describe("analyse du listing « list »", () => {
+  test("lignes [dir]/[file], pied de page et vide", () => {
+    const ok = parseListText("[dir] agent\n[file] memo.md\n(more entries available; use offset and limit)")
+    expect(ok.entries).toEqual([
+      { name: "agent", isDir: true },
+      { name: "memo.md", isDir: false },
+    ])
+    expect(ok.more).toBe(true)
+    const empty = parseListText("(no entries under quelque part)")
+    expect(empty.entries).toEqual([])
+    expect(empty.more).toBe(false)
+  })
+
+  test("noms ambigus et jetables ignorés", () => {
+    const odd = parseListText("[file] rapport [dir] piégé.md\n[dir] ..\n[file] .\nnon conforme\n")
+    expect(odd.entries).toEqual([{ name: "rapport [dir] piégé.md", isDir: false }])
+  })
+
+  test("joinChildUri : racine et profondeur", () => {
+    expect(joinChildUri("viking://", "agent")).toBe("viking://agent")
+    expect(joinChildUri("viking://user", "memo.md")).toBe("viking://user/memo.md")
+  })
+})
+
+describe("serveur de page (suite)", () => {
   test("instance sans jeton configuré : tout est refusé sauf healthz", async () => {
     const port2 = 48214 // hors 4740-4759
     const home2 = await mkdtemp(join(tmpdir(), "vn-notoken-"))

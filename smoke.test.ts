@@ -34,4 +34,24 @@ describe("plugin smoke", () => {
       (manifest.files ?? []).some((file) => file.name === entry),
     ).toBe(true)
   })
+
+  test("every relative import of a declared file resolves to a declared files[] entry", () => {
+    const declared = new Set(
+      (manifest.files ?? []).map((file) =>
+        new URL(`./${file.source}`, import.meta.url).pathname,
+      ),
+    )
+    for (const file of manifest.files ?? []) {
+      const text = readFileSync(new URL(`./${file.source}`, import.meta.url), "utf8")
+      const specs = [...text.matchAll(/from\s+["'](\.[^"']+)["']/g)].map((m) => m[1])
+      for (const spec of specs) {
+        const base = new URL(`./${file.source}`, import.meta.url)
+        const candidates = [new URL(spec, base).pathname, new URL(`${spec}.ts`, base).pathname]
+        expect(
+          candidates.some((path) => declared.has(path)),
+          `relative import "${spec}" of ${file.source} is not declared in files[]`,
+        ).toBe(true)
+      }
+    }
+  })
 })

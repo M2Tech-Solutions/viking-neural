@@ -290,6 +290,9 @@ const BASE = (process.env.OPENVIKING_URL ?? "").replace(/\/$/, "")
 const KEY = process.env.OPENVIKING_API_KEY ?? ""
 
 let sessionId = ""
+// Passerelle sans état (aucun « mcp-session-id » renvoyé) : une seule
+// négociation suffit, les appels suivants partent directement en tools/call.
+let sessionReady = false
 let nextId = 1
 
 type JsonRpc = { result?: unknown; error?: { message?: string } }
@@ -328,21 +331,34 @@ async function rpc(method: string, params: unknown): Promise<unknown> {
   if (sid) sessionId = sid
   if (res.status === 404 && sessionId) {
     sessionId = ""
+    sessionReady = false
     throw new Error("session_expired")
   }
-  if (!res.ok) throw new Error(`mcp_http_${res.status}`)
+  if (!res.ok) {
+    // Préférer le message JSON-RPC de la passerelle (ex. « Unknown tool »)
+    // au code HTTP brut : c'est lui qui pilote les replis applicatifs.
+    let detail = `mcp_http_${res.status}`
+    try {
+      const body = await parseBody(res)
+      if (body?.error?.message) detail = body.error.message
+    } catch {
+      // corps non JSON-RPC : garder le code HTTP
+    }
+    throw new Error(detail)
+  }
   const body = await parseBody(res)
   if (!body || body.error) throw new Error(body?.error?.message ?? "mcp_error")
   return body.result
 }
 
 const ensureSession = async (): Promise<void> => {
-  if (sessionId) return
+  if (sessionId || sessionReady) return
   await rpc("initialize", {
     protocolVersion: "2025-06-18",
     capabilities: {},
-    clientInfo: { name: "viking-neural", version: "0.1.0" },
+    clientInfo: { name: "viking-neural", version: "0.1.3" },
   })
+  sessionReady = true
   try {
     await fetch(`${BASE}/mcp`, {
       method: "POST",
@@ -362,29 +378,115 @@ const resultText = (result: unknown): string => {
   return content?.[0]?.text ?? "[]"
 }
 
-/** Arborescence OpenViking (outil MCP « tree »), avec relance une fois si la session a expiré. */
+/** Arborescence OpenViking, avec relance une fois si la session a expiré.
+ *
+ * Passerelle ≥ 1.27 : l'outil « tree » renvoie un arbre indenté TEXTUEL (plus
+ * de tableau JSON) — on construit l'arbre avec l'outil « list » paginé
+ * (« [dir] nom » / « [file] nom » par ligne, « (more entries available…) » en
+ * fin de page). Une passerelle plus ancienne (outil « list » inconnu) retombe
+ * sur « tree » et son tableau JSON d'origine.
+ */
 export async function fetchTree(uri: string, levelLimit: number, nodeLimit: number): Promise<TreeEntry[]> {
   if (!vikingConfigured()) throw new Error("openviking_unconfigured")
-  const call = async (): Promise<TreeEntry[]> => {
-    const result = await rpc("tools/call", {
-      name: "tree",
-      arguments: { uri, level_limit: levelLimit, node_limit: nodeLimit },
-    })
-    const arr: unknown = JSON.parse(resultText(result))
-    if (!Array.isArray(arr)) throw new Error("tree_payload_inattendu")
-    return arr as TreeEntry[]
-  }
+  const depth = Math.max(1, Math.min(12, Math.round(levelLimit) || 1))
+  const budget = Math.max(1, Math.round(nodeLimit) || 1)
+  const call = async (): Promise<TreeEntry[]> => walkList(uri, depth, budget)
   try {
     await ensureSession()
     return await call()
   } catch (err) {
-    if ((err as Error).message === "session_expired") {
+    const msg = (err as Error).message ?? ""
+    if (/unknown tool|tool not found/i.test(msg)) {
+      // Passerelle plus ancienne : « tree » renvoyait un tableau JSON.
+      return await legacyTree(uri, depth, budget)
+    }
+    if (msg === "session_expired") {
       // rpc() a déjà vidé la session expirée : re-négocier avant de relancer.
       await ensureSession()
       return await call()
     }
     throw err
   }
+}
+
+const LIST_PAGE = 100
+const LIST_PAGES_MAX = 12 // garde-fou : 1200 entrées max par répertoire
+
+/** Analyse une page du listing « list » : lignes « [dir] nom » / « [file] nom »,
+ * pied de page « (more entries available…) », vide « (no entries under…) ». */
+export const parseListText = (text: string): { entries: { name: string; isDir: boolean }[]; more: boolean } => {
+  const entries: { name: string; isDir: boolean }[] = []
+  let more = false
+  for (const raw of text.split("\n")) {
+    const line = raw.trim()
+    if (!line) continue
+    if (line.startsWith("(more entries available")) {
+      more = true
+      continue
+    }
+    if (line.startsWith("(")) continue // « (no entries under …) » : répertoire vide
+    const m = /^\[(dir|file)\]\s+(.+)$/.exec(line)
+    if (m) {
+      const name = m[2].trim()
+      if (name && name !== "." && name !== "..") entries.push({ name, isDir: m[1] === "dir" })
+    }
+  }
+  return { entries, more }
+}
+
+/** Fils d'un répertoire (outil MCP « list »), paginé, plafonné à « cap » entrées. */
+const listDir = async (uri: string, cap: number): Promise<{ name: string; isDir: boolean }[]> => {
+  const out: { name: string; isDir: boolean }[] = []
+  let offset = 0
+  for (let page = 0; page < LIST_PAGES_MAX && out.length < cap; page++) {
+    const result = await rpc("tools/call", { name: "list", arguments: { uri, limit: LIST_PAGE, offset } })
+    const { entries, more } = parseListText(resultText(result))
+    out.push(...entries.slice(0, Math.max(0, cap - out.length)))
+    // Page courte ou dernier lot : pas de page suivante fiable → s'arrêter.
+    if (!more || entries.length < LIST_PAGE || entries.length === 0) break
+    offset += LIST_PAGE
+  }
+  return out
+}
+
+/** Construit l'URI enfant (« viking:// » + nom, ou parent + « / » + nom). */
+export const joinChildUri = (parent: string, name: string): string =>
+  parent.endsWith("/") ? `${parent}${name}` : `${parent}/${name}`
+
+/** Descend « depth » niveaux sous « uri » par « list » paginé, plafonné à
+ * « budget » entrées au total (DFS ordonné : le listing d'abord, puis les
+ * sous-dossiers tant que le budget tient). */
+const walkList = async (uri: string, depth: number, budget: number): Promise<TreeEntry[]> => {
+  const out: TreeEntry[] = []
+  const visit = async (dir: string, level: number): Promise<void> => {
+    const lines = await listDir(dir, budget - out.length)
+    const dirs: string[] = []
+    for (const line of lines) {
+      if (out.length >= budget) break
+      const child = joinChildUri(dir, line.name)
+      out.push({ uri: child, isDir: line.isDir })
+      if (line.isDir) dirs.push(child)
+    }
+    if (level > 1 && out.length < budget) {
+      for (const child of dirs) {
+        if (out.length >= budget) break
+        await visit(child, level - 1)
+      }
+    }
+  }
+  await visit(uri, depth)
+  return out
+}
+
+/** Ancien contrat (passerelle < 1.27) : « tree » renvoie un tableau JSON. */
+const legacyTree = async (uri: string, levelLimit: number, nodeLimit: number): Promise<TreeEntry[]> => {
+  const result = await rpc("tools/call", {
+    name: "tree",
+    arguments: { uri, level_limit: levelLimit, node_limit: nodeLimit },
+  })
+  const arr: unknown = JSON.parse(resultText(result))
+  if (!Array.isArray(arr)) throw new Error("tree_payload_inattendu")
+  return arr as TreeEntry[]
 }
 
 /** Contenu complet d'une mémoire (outil MCP « read »), avec relance une fois. */
