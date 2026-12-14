@@ -1,0 +1,411 @@
+/* Suivre le thème du tableau de bord (clair par défaut, sombre en override
+   préféré). Chaque couleur passe par une variable — les variables --net-*
+   décrivent la palette du canevas, volontairement sombre dans les deux
+   schémas : c'est le support de l'œuvre, comme une image ; l'habillage
+   (panneau, boutons, champs) suit le thème, lui. */
+:root {
+  --bg: #eef0f4;
+  --surface: #ffffff;
+  --text: #171a20;
+  --muted: #5b6472;
+  --border: #d8dde6;
+  --accent: #2563eb;
+  --accent-text: #ffffff;
+  --danger: #b42318;
+  --radius: 8px;
+  --net-canvas: 4 6 11;
+  --net-vignette: 10 16 30;
+  --net-edge: 235 242 252;
+  --net-synapse: 56 189 248;
+  --net-node: 236 244 255;
+  --net-cyan: 34 211 238;
+  --net-amber: 251 191 36;
+  --net-danger: 249 112 112;
+  --net-sky: 125 211 252;
+  --net-violet: 167 139 250;
+  --net-teal: 45 212 191;
+  --net-slate: 100 116 139;
+  --net-gold: 245 158 11;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0e1014;
+    --surface: #171b21;
+    --text: #f3f4f6;
+    --muted: #9aa4b2;
+    --border: #2a2f38;
+    --accent: #4a6cf7;
+    --danger: #f97066;
+  }
+}
+
+html,
+body {
+  height: 100%;
+}
+body {
+  font-family: system-ui, sans-serif;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  background: var(--bg);
+  color: var(--text);
+}
+
+#app {
+  position: relative;
+  width: 100%;
+  height: 100%;
+}
+
+#net {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  background: rgb(var(--net-canvas));
+  cursor: grab;
+  touch-action: none;
+}
+#net:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.hud-title,
+#hud-stats,
+#hud-bottom,
+#count,
+#inspect {
+  pointer-events: none;
+  text-transform: uppercase;
+  letter-spacing: 0.14em;
+  font-size: 12px;
+}
+#hud-top {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  padding: 14px 18px;
+  color: rgb(var(--net-node));
+  pointer-events: none;
+}
+.hud-title {
+  margin: 0;
+  font-weight: 600;
+  text-shadow: 0 0 12px rgb(var(--net-node) / 0.45);
+}
+.hud-dim {
+  opacity: 0.6;
+}
+#hud-stats {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+#hud-left {
+  position: absolute;
+  top: 46px;
+  left: 18px;
+  width: min(240px, 60%);
+  pointer-events: auto;
+}
+#search {
+  width: 100%;
+  box-sizing: border-box;
+  background: color-mix(in srgb, var(--surface) 88%, transparent);
+  border: 1px solid var(--border);
+  color: var(--text);
+  border-radius: var(--radius);
+  padding: 8px 10px;
+  font: inherit;
+  backdrop-filter: blur(6px);
+}
+#search:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+#count {
+  margin: 6px 2px 0;
+  font-size: 11px;
+  color: rgb(var(--net-node) / 0.75);
+  min-height: 1em;
+}
+#legend {
+  margin-top: 10px;
+  display: grid;
+  gap: 5px;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: rgb(var(--net-node) / 0.75);
+}
+.leg {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.leg i {
+  width: 22px;
+  border-top: 2px solid;
+}
+.leg i.dot {
+  width: 9px;
+  height: 9px;
+  border: none;
+  border-radius: 50%;
+}
+.leg-tree {
+  border-top-color: rgb(var(--net-edge) / 0.8);
+}
+.leg-syn {
+  border-top-color: rgb(var(--net-synapse) / 0.9);
+}
+.dot-zone { background: rgb(var(--net-cyan)); }
+.dot-dir { background: rgb(var(--net-sky)); }
+.dot-memory { background: rgb(var(--net-node)); }
+.dot-preference { background: rgb(var(--net-amber)); }
+.dot-entity { background: rgb(var(--net-violet)); }
+.dot-resource { background: rgb(var(--net-teal)); }
+.dot-skill { background: rgb(var(--net-gold)); }
+.dot-session { background: rgb(var(--net-slate)); }
+.dot-file { background: rgb(var(--net-node) / 0.55); }
+
+.memo {
+  max-height: 45vh;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  line-height: 1.45;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 10px;
+  margin-top: 8px;
+  background: color-mix(in srgb, var(--bg) 55%, transparent);
+}
+.memo-btn {
+  margin-top: 10px;
+}
+
+#panel {
+  position: absolute;
+  top: 56px;
+  right: 14px;
+  bottom: 46px;
+  width: min(330px, 44%);
+  overflow: auto;
+  background: color-mix(in srgb, var(--surface) 94%, transparent);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 14px 16px;
+  backdrop-filter: blur(10px);
+  color: var(--text);
+  pointer-events: auto;
+}
+#panel[hidden] {
+  display: none;
+}
+.panel-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+#panel h2 {
+  font-size: 15px;
+  margin: 8px 0 4px;
+  overflow-wrap: anywhere;
+}
+#panel h3 {
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  color: var(--muted);
+  margin: 14px 0 4px;
+}
+.meta,
+.snippet {
+  font-size: 12px;
+  color: var(--muted);
+  margin: 4px 0;
+  overflow-wrap: anywhere;
+}
+#panel:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.chip {
+  display: inline-block;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 2px 10px;
+  font-size: 11px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.code {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.12em;
+  color: var(--accent);
+  font-size: 12px;
+}
+
+.btn {
+  font: inherit;
+  font-size: 12px;
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  color: var(--text);
+  padding: 6px 10px;
+  cursor: pointer;
+}
+.btn:hover,
+.linkbtn:hover {
+  border-color: var(--accent);
+}
+/* Sur le canevas toujours sombre (overlay, pied de page), le texte des
+   boutons suit la palette du canevas, pas le thème clair. */
+#overlay .btn,
+#hud-bottom .btn {
+  color: rgb(var(--net-node));
+  border-color: rgb(var(--net-node) / 0.35);
+  background: rgb(var(--net-canvas) / 0.4);
+}
+#overlay .btn:hover,
+#hud-bottom .btn:hover {
+  border-color: rgb(var(--net-synapse));
+}
+.btn:focus-visible,
+.linkbtn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.linkbtn {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  text-align: left;
+  padding: 6px 8px;
+  margin-top: 6px;
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  color: var(--text);
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+}
+.linkbtn span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#overlay {
+  position: absolute;
+  inset: 0;
+  bottom: 46px;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 12px;
+  text-align: center;
+  padding: 24px;
+  background: rgb(var(--net-canvas) / 0.72);
+  color: rgb(var(--net-node));
+  pointer-events: auto;
+}
+#overlay[hidden] {
+  display: none;
+}
+#overlay-msg {
+  margin: 0;
+  max-width: 34em;
+  text-transform: none;
+  letter-spacing: normal;
+}
+.spin {
+  width: 26px;
+  height: 26px;
+  border: 2px solid rgb(var(--net-node) / 0.3);
+  border-top-color: rgb(var(--net-node));
+  border-radius: 50%;
+  animation: spin 1s linear infinite;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+#hud-bottom {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 18px;
+  color: rgb(var(--net-node) / 0.6);
+  font-size: 11px;
+}
+.hud-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  pointer-events: auto;
+}
+#stale {
+  color: rgb(var(--net-danger));
+}
+#partial {
+  color: var(--accent);
+}
+#stale,
+#partial {
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+@media (max-width: 640px) {
+  #hud-left {
+    width: min(200px, 55%);
+  }
+  #panel {
+    left: 10px;
+    right: 10px;
+    top: auto;
+    bottom: 46px;
+    width: auto;
+    max-height: 46%;
+  }
+  #hud-stats {
+    display: none;
+  }
+}

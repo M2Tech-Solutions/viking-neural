@@ -1,0 +1,81 @@
+{
+  "$schema": "/home/agent/.config/opencode/skills/plugin/open-bot.plugin.schema.json",
+  "id": "viking-neural",
+  "name": "Viking Neural",
+  "version": "0.1.0",
+  "description": "Visualise la mémoire OpenViking du bureau en carte interactive lumineuse, style réseau neuronal.",
+  "author": "open-bot agent",
+  "repo": "M2Tech-Solutions/viking-neural",
+  "category": "utilities",
+  "tags": ["openviking", "memoire", "visualisation", "canvas"],
+  "files": [
+    {
+      "name": "server.ts",
+      "source": "server/server.ts",
+      "exec": true
+    },
+    {
+      "name": "settings.ts",
+      "source": "server/settings.ts",
+      "exec": false
+    },
+    {
+      "name": "viking.ts",
+      "source": "server/viking.ts",
+      "exec": false
+    },
+    {
+      "name": "graph.ts",
+      "source": "server/graph.ts",
+      "exec": false
+    },
+    {
+      "name": "net.ts",
+      "source": "server/net.ts",
+      "exec": false
+    },
+    {
+      "name": "index.html",
+      "source": "server/index.html",
+      "exec": false
+    },
+    {
+      "name": "app.ts",
+      "source": "server/app.ts",
+      "exec": false
+    },
+    {
+      "name": "styles.css",
+      "source": "server/styles.css",
+      "exec": false
+    }
+  ],
+  "configs": [
+    {
+      "key": "profondeur",
+      "label": "Profondeur d'exploration de l'arborescence (1-12)",
+      "type": "number",
+      "def": "5"
+    },
+    {
+      "key": "max_noeuds",
+      "label": "Nombre maximum de nœuds affichés (20-1500)",
+      "type": "number",
+      "def": "300"
+    }
+  ],
+  "dashboard": {
+    "pages": {
+      "entry": "server.ts",
+      "ui": "server/index.html"
+    },
+    "tabs": [
+      {
+        "id": "neural",
+        "title": "Mémoire neuronale",
+        "icon": "hub",
+        "kind": "app"
+      }
+    ]
+  }
+}
