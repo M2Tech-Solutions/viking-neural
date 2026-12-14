@@ -1,6 +1,6 @@
 // Tests hors ligne de la construction du graphe (aucun réseau, aucun DOM).
 import { describe, expect, test } from "bun:test"
-import { buildGraph, codeFor, normalize } from "../server/graph"
+import { buildGraph, codeFor, normalize } from "../server/server"
 
 const E = (uri: string, opts: { dir?: boolean; abs?: string; size?: number } = {}) => ({
   uri,

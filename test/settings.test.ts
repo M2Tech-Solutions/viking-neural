@@ -3,7 +3,7 @@ import { describe, expect, test } from "bun:test"
 import { mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { num, options } from "../server/settings"
+import { num, options } from "../server/server"
 
 describe("num / options", () => {
   test("num : défaut sur absent, non numérique, NaN ; bornage et arrondi", () => {

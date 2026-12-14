@@ -1,5 +1,10 @@
 // Construction pure du graphe à partir d'un listing d'arborescence OpenViking.
 // Aucun DOM, aucun réseau — entièrement testable hors ligne.
+// Importé par la chaîne UI (app.ts, net.ts) et embarqué dans le bundle du
+// tableau de bord. L'entrée serveur (server/server.ts) garde une COPIE
+// contractuelle de ce module : une installation figée renomme les fichiers de
+// payload et ne résout aucun import relatif depuis l'entrée serveur. Toute
+// modification doit être répercutée dans les deux copies.
 
 export type TreeEntry = {
   uri?: string
