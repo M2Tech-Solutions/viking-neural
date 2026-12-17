@@ -50,6 +50,8 @@ export type DrawState = {
   /** null = aucune recherche active ; sinon l'ensemble des nœuds correspondants. */
   matches: Set<string> | null
   time: number
+  /** Nœuds touchés par l'activité en direct : id → instant d'activation (ms). */
+  activity: Map<string, number>
 }
 
 export type Engine = {
@@ -84,17 +86,21 @@ export function createEngine(
   const clusterNames = graph.clusters.map((c) => c.name)
   const ids = new Set(graph.nodes.map((n) => n.id))
 
-  // Placement initial déterministe : une couronne 3D par zone, rayon par
-  // profondeur, altitude légèrement structurée.
+  // Placement initial déterministe : coquilles SPHÉRIQUES par profondeur
+  // (direction uniforme sur la sphère, via cos φ uniforme), chaque zone
+  // occupant un secteur angulaire — nuage rond, zones distinctes.
   const nodes: EngineNode[] = graph.nodes.map((n) => {
     const h = hash32(n.id)
     const ci = Math.max(0, clusterNames.indexOf(n.cluster))
     const base = (ci / Math.max(1, clusterNames.length)) * Math.PI * 2
-    const ring = 80 + n.depth * 95 + (h % 70)
-    const angle = base + (((h >>> 7) % 720) - 360) / 360 * 0.9
-    const hx = Math.cos(angle) * ring
-    const hz = Math.sin(angle) * ring
-    const hy = (((h >>> 17) % 180) - 90) * 0.7 + n.depth * 14
+    const sector = base + (((h >>> 7) % 720) - 360) / 360 * 0.9
+    const th = sector
+    const cph = (((h >>> 11) % 2000) / 1000) - 1
+    const sph = Math.sqrt(Math.max(0, 1 - cph * cph))
+    const ring = 70 + n.depth * 80 + ((h >>> 13) % 60)
+    const hx = Math.cos(th) * sph * ring
+    const hz = Math.sin(th) * sph * ring
+    const hy = cph * ring * 0.9
     return {
       ...n,
       x: hx + (h % 40) - 20,
@@ -110,6 +116,50 @@ export function createEngine(
   })
   const byId = new Map(nodes.map((n) => [n.id, n]))
   const edges = graph.edges.filter((e) => ids.has(e.a) && ids.has(e.b) && e.a !== e.b)
+
+  // Champ d'étoiles en parallaxe : sphère lointaine, scintillement déterministe.
+  const stars = Array.from({ length: 140 }, (_, i) => {
+    const h = hash32(`star-${i}`)
+    const th = ((h % 3600) / 3600) * Math.PI * 2
+    const ph = (((h >>> 9) % 1800) / 1800) * Math.PI - Math.PI / 2
+    const r = 2400 + ((h >>> 17) % 900)
+    return {
+      x: Math.cos(th) * Math.cos(ph) * r,
+      y: Math.sin(ph) * r,
+      z: Math.sin(th) * Math.cos(ph) * r,
+      tw: (h >>> 23) % 628,
+    }
+  })
+
+  // Impulsions d'énergie voyageant le long des arêtes : toutes les synapses +
+  // un échantillon d'arêtes d'arborescence.
+  const pulses: { a: string; b: string; kind: "tree" | "synapse"; phase: number; speed: number }[] = []
+  {
+    const syn = edges.filter((e) => e.kind === "synapse")
+    const tree = edges.filter((e) => e.kind === "tree")
+    for (const e of syn) {
+      pulses.push({
+        a: e.a,
+        b: e.b,
+        kind: e.kind,
+        phase: hash32(e.a + e.b) % 1000,
+        speed: 0.6 + (hash32(e.b) % 5) * 0.12,
+      })
+    }
+    for (let i = 0; i < tree.length; i += 6) {
+      const e = tree[i]
+      pulses.push({
+        a: e.a,
+        b: e.b,
+        kind: e.kind,
+        phase: hash32(e.b + e.a) % 1000,
+        speed: 0.5 + (hash32(e.a) % 5) * 0.1,
+      })
+    }
+  }
+
+  // Teinte de nébuleuse par zone (les 4 plus grosses zones seulement).
+  const CLUSTER_TINTS: (keyof Palette)[] = ["cyan", "violet", "teal", "synapse"]
 
   // Caméra orbitale centrée sur le CENTROÏDE du réseau (pas l'origine du
   // monde) : pivoter fait tourner le nuage sur place. Auto-cadrage : la
@@ -130,11 +180,13 @@ export function createEngine(
     centroid.x = sx / nodes.length
     centroid.y = sy / nodes.length
     centroid.z = sz / nodes.length
-    let r = 0
-    for (const n of nodes) {
-      r = Math.max(r, Math.hypot(n.x - centroid.x, n.y - centroid.y, n.z - centroid.z))
-    }
-    fitRadius = Math.max(220, r)
+    // Rayon de cadrage robuste : percentile 90 (les nœuds orphelins lointains
+    // ne repoussent pas la caméra au-delà du noyau dense).
+    const dists = nodes
+      .map((n) => Math.hypot(n.x - centroid.x, n.y - centroid.y, n.z - centroid.z))
+      .sort((a, b) => a - b)
+    const p90 = dists[Math.min(dists.length - 1, Math.floor(dists.length * 0.9))]
+    fitRadius = Math.max(220, p90 * 1.15)
   }
   recomputeBounds()
   cam.dist = Math.min(DIST_MAX, Math.max(DIST_MIN, fitRadius * 2.1))
@@ -281,6 +333,10 @@ export function createEngine(
   // Dernières projections écran (CSS px) — le ramassage de clic s'appuie dessus.
   const proj = new Map<string, { sx: number; sy: number; s: number }>()
 
+  // Ondulation à la sélection : un anneau se propage du nœud choisi.
+  let lastSel: string | null = null
+  let selAt = 0
+
   const draw = (st: DrawState) => {
     const w = canvas.width
     const h = canvas.height
@@ -297,6 +353,46 @@ export function createEngine(
     ctx.fillStyle = grad
     ctx.fillRect(0, 0, cx * 2, cy * 2)
 
+    // Couche lumineuse : étoiles, nébuleuses, arêtes, impulsions et nœuds
+    // s'additionnent (composite « lighter ») — les chevauchements brillent.
+    ctx.globalCompositeOperation = "lighter"
+
+    // Étoiles en parallaxe (sphère lointaine, scintillement lent).
+    for (const st2 of stars) {
+      const p = project(st2.x, st2.y, st2.z)
+      if (p.depth < 50) continue
+      const tw = 0.35 + 0.3 * Math.sin(st.time / 900 + st2.tw)
+      ctx.fillStyle = `rgba(${pal.edge[0]},${pal.edge[1]},${pal.edge[2]},${tw * Math.min(1, p.s)})`
+      ctx.fillRect(cx + p.sx, cy + p.sy, 1, 1)
+    }
+
+    // Nébuleuses : halo très subtil autour des centres des grosses zones.
+    {
+      const acc = new Map<string, { x: number; y: number; z: number; n: number }>()
+      for (const n of nodes) {
+        const a = acc.get(n.cluster) ?? { x: 0, y: 0, z: 0, n: 0 }
+        a.x += n.x
+        a.y += n.y
+        a.z += n.z
+        a.n++
+        acc.set(n.cluster, a)
+      }
+      const ordered = graph.clusters
+        .filter((c) => acc.has(c.name))
+        .slice(0, 4)
+      ordered.forEach((c, i) => {
+        const a = acc.get(c.name)!
+        const p = project(a.x / a.n, a.y / a.n, a.z / a.n)
+        const tint = pal[CLUSTER_TINTS[i % CLUSTER_TINTS.length]]
+        const rad = Math.max(40, fitRadius * 1.15 * p.s)
+        const g = ctx.createRadialGradient(cx + p.sx, cy + p.sy, 0, cx + p.sx, cy + p.sy, rad)
+        g.addColorStop(0, `rgba(${tint[0]},${tint[1]},${tint[2]},0.055)`)
+        g.addColorStop(1, `rgba(${tint[0]},${tint[1]},${tint[2]},0)`)
+        ctx.fillStyle = g
+        ctx.fillRect(cx + p.sx - rad, cy + p.sy - rad, rad * 2, rad * 2)
+      })
+    }
+
     const focusId = st.sel ?? st.hover
     const q = st.matches
     const pre = nodes.map((n) => {
@@ -310,24 +406,43 @@ export function createEngine(
       const pa = proj.get(e.a)
       const pb = proj.get(e.b)
       if (!pa || !pb) continue
-      const active = focusId === e.a || focusId === e.b
+      const actHit =
+        (st.activity.has(e.a) && st.time - (st.activity.get(e.a) ?? 0) < 3500) ||
+        (st.activity.has(e.b) && st.time - (st.activity.get(e.b) ?? 0) < 3500)
+      const active = focusId === e.a || focusId === e.b || actHit
       const searched = q ? q.has(e.a) || q.has(e.b) : true
       const avgS = (pa.s + pb.s) / 2
       const depthA = Math.max(0.3, Math.min(1.15, avgS))
       let alpha: number
       let col: number[]
       if (e.kind === "tree") {
-        col = [pal.edge[0], pal.edge[1], pal.edge[2]]
-        alpha = (active ? 0.5 : q ? (searched ? 0.26 : 0.03) : 0.1) * depthA
+        col = actHit ? [pal.amber[0], pal.amber[1], pal.amber[2]] : [pal.edge[0], pal.edge[1], pal.edge[2]]
+        alpha = (actHit ? 0.5 : active ? 0.5 : q ? (searched ? 0.26 : 0.03) : 0.1) * depthA
       } else {
-        col = [pal.synapse[0], pal.synapse[1], pal.synapse[2]]
-        alpha = (active ? 0.7 : q ? (searched ? 0.4 : 0.025) : 0.2) * depthA
+        col = actHit ? [pal.amber[0], pal.amber[1], pal.amber[2]] : [pal.synapse[0], pal.synapse[1], pal.synapse[2]]
+        alpha = (actHit ? 0.65 : active ? 0.7 : q ? (searched ? 0.4 : 0.025) : 0.2) * depthA
       }
       ctx.strokeStyle = `rgba(${col[0]},${col[1]},${col[2]},${alpha})`
       ctx.beginPath()
       ctx.moveTo(pa.sx, pa.sy)
       ctx.lineTo(pb.sx, pb.sy)
       ctx.stroke()
+    }
+
+    // Impulsions d'énergie voyageant le long des arêtes (cyan = synapse).
+    for (const pu of pulses) {
+      const pa = proj.get(pu.a)
+      const pb = proj.get(pu.b)
+      if (!pa || !pb) continue
+      const tt = (st.time * 0.00025 * pu.speed + pu.phase / 1000) % 1
+      const x = pa.sx + (pb.sx - pa.sx) * tt
+      const y = pa.sy + (pb.sy - pa.sy) * tt
+      const sAvg = (pa.s + pb.s) / 2
+      const col = pu.kind === "synapse" ? pal.synapse : pal.node
+      ctx.fillStyle = `rgba(${col[0]},${col[1]},${col[2]},${0.5 * Math.min(1, sAvg)})`
+      ctx.beginPath()
+      ctx.arc(x, y, Math.max(0.8, 1.7 * sAvg), 0, Math.PI * 2)
+      ctx.fill()
     }
 
     // Nœuds du plus lointain au plus proche (algorithme du peintre).
@@ -337,16 +452,33 @@ export function createEngine(
       const n = p.n
       proj.set(n.id, { sx: p.sx, sy: p.sy, s: p.s })
       const active = focusId === n.id
+      const actAt = st.activity.get(n.id)
+      const actAge = actAt !== undefined ? (st.time - actAt) / 3500 : 1
+      const flashing = actAt !== undefined && actAge >= 0 && actAge < 1
       const inSearch = q ? q.has(n.id) : true
+      // Les mémoires (fichiers de /memories) sont les héroïnes : plus grosses
+      // et blanches ; dossiers discrets ; sessions en poussière grise.
+      const dust = n.type === "session" ? 0.7 : 1
       const rr =
-        ((n.type === "zone" ? 3.4 : n.kind === "dir" ? 2.9 : 2.3) * (0.6 + 1.15 * n.importance)) *
+        ((n.type === "zone" ? 3.4 : n.type === "memory" ? 2.7 : n.kind === "dir" ? 2.4 : 2.1) *
+          (0.6 + 1.15 * n.importance) *
+          (flashing ? 1 + (1 - actAge) * 0.5 : 1) *
+          dust) *
         Math.max(0.55, Math.min(2.2, p.s))
       const pulse = active ? 1 + Math.sin(st.time / 300) * 0.18 : 1
       const ck = TYPE_COLOR[n.type] ?? "node"
       const base = active ? [pal.amber[0], pal.amber[1], pal.amber[2]] : pal[ck]
-      const alpha = active ? 1 : q ? (inSearch ? 0.95 : 0.06) : Math.min(1, 0.5 + 0.55 * p.s)
+      const dim =
+        (n.kind === "dir" && !active && !flashing ? 0.72 : 1) * (n.type === "session" ? 0.55 : 1)
+      const alpha = active
+        ? 1
+        : q
+          ? inSearch
+            ? 0.95
+            : 0.06
+          : Math.min(dim, 0.5 + 0.55 * p.s)
       ctx.shadowColor = `rgba(${base[0]},${base[1]},${base[2]},${alpha})`
-      ctx.shadowBlur = active ? 18 : 5 + 9 * n.importance
+      ctx.shadowBlur = active ? 18 : flashing ? 16 : n.type === "memory" ? 9 : 5 + 9 * n.importance
       ctx.fillStyle = `rgba(${base[0]},${base[1]},${base[2]},${alpha})`
       ctx.beginPath()
       ctx.arc(p.sx, p.sy, Math.max(1.1, rr * pulse), 0, Math.PI * 2)
@@ -358,18 +490,55 @@ export function createEngine(
         ctx.arc(p.sx, p.sy, Math.max(1.2, rr + 4 * p.s), 0, Math.PI * 2)
         ctx.stroke()
       }
-      const showLabel =
-        active ||
-        (q !== null && inSearch) ||
-        (!q && n.importance >= 0.55 && p.s > 0.45)
-      if (showLabel) {
+      if (flashing) {
+        // Activité en direct : onde ambre qui se propage du nœud touché.
         ctx.shadowBlur = 0
-        ctx.font = "10px system-ui, sans-serif"
-        ctx.fillStyle = active
-          ? `rgba(${pal.amber[0]},${pal.amber[1]},${pal.amber[2]},0.95)`
-          : `rgba(${pal.cyan[0]},${pal.cyan[1]},${pal.cyan[2]},0.8)`
-        ctx.fillText(`${n.code}  ${n.label}`, p.sx + rr + 5, p.sy + 3)
+        ctx.strokeStyle = `rgba(${pal.amber[0]},${pal.amber[1]},${pal.amber[2]},${(1 - actAge) * 0.85})`
+        ctx.lineWidth = 1.5
+        ctx.beginPath()
+        ctx.arc(p.sx, p.sy, Math.max(2, rr + actAge * 22 * p.s), 0, Math.PI * 2)
+        ctx.stroke()
+        ctx.lineWidth = 1
       }
+    }
+
+    // Retour en composition normale : ondulation de sélection, puis
+    // étiquettes sur fond sombre translucide (lisibilité sur les lueurs).
+    ctx.globalCompositeOperation = "source-over"
+    if (st.sel !== lastSel) {
+      if (st.sel) selAt = st.time
+      lastSel = st.sel
+    }
+    if (selAt && st.sel) {
+      const p = proj.get(st.sel)
+      if (p) {
+        const tt = Math.min(1, (st.time - selAt) / 1200)
+        ctx.strokeStyle = `rgba(${pal.cyan[0]},${pal.cyan[1]},${pal.cyan[2]},${(1 - tt) * 0.55})`
+        ctx.lineWidth = 1.5
+        ctx.beginPath()
+        ctx.arc(p.sx, p.sy, Math.max(2, tt * 52 * p.s), 0, Math.PI * 2)
+        ctx.stroke()
+        ctx.lineWidth = 1
+      }
+    }
+    ctx.font = "10px system-ui, sans-serif"
+    for (const n of nodes) {
+      const p = proj.get(n.id)
+      if (!p) continue
+      const active = focusId === n.id
+      const inSearch = q ? q.has(n.id) : true
+      const showLabel = active || (q !== null && inSearch) || (!q && n.importance >= 0.55 && p.s > 0.45)
+      if (!showLabel) continue
+      const text = `${n.code}  ${n.label}`
+      const wText = ctx.measureText(text).width
+      const x0 = p.sx + 6
+      const y0 = p.sy - 7
+      ctx.fillStyle = `rgba(${pal.canvas[0]},${pal.canvas[1]},${pal.canvas[2]},0.55)`
+      ctx.fillRect(x0 - 3, y0 - 2, wText + 6, 14)
+      ctx.fillStyle = active
+        ? `rgba(${pal.amber[0]},${pal.amber[1]},${pal.amber[2]},0.95)`
+        : `rgba(${pal.cyan[0]},${pal.cyan[1]},${pal.cyan[2]},0.85)`
+      ctx.fillText(text, x0, y0 + 9)
     }
     ctx.shadowBlur = 0
   }

@@ -2,8 +2,25 @@
 
 Transforme l'arborescence de la mémoire OpenViking du bureau en carte
 interactive tridimensionnelle, dans un style « réseau neuronal » : nœuds
-lumineux sur fond noir, arêtes fines, codes HUD, navigation orbitale et
-panneau d'inspection avec lecture complète.
+lumineux sur fond noir, impulsions d'énergie, étoiles en parallaxe,
+nébuleuses par zone, navigation orbitale et panneau d'inspection avec
+lecture complète.
+
+## Nouveautés 0.3
+
+- **Activité en direct** : quand la mémoire est écrite (remember, edit,
+  write), les nœuds touchés flashent en ambre avec une onde, leurs liens
+  s'illuminent et un ticker « ACTIVITÉ » apparaît dans le pied de page.
+- Sur une passerelle qui n'expose plus les métadonnées d'arbre (mode
+  « list » seul), la carte reste disponible en mode structure ; l'activité
+  en direct et les synapses sémantiques y sont réduites (voir CONFIG.md).
+
+## Nouveautés 0.2
+
+- Impulsions d'énergie voyageant le long des arêtes (cyan = lien sémantique).
+- Champ d'étoiles en parallaxe et nébuleuses teintées par zone (composition additive).
+- Ondulation à la sélection ; étiquettes sur fond sombre translucide.
+- Cadrage automatique au percentile 90 : la caméra se rapproche du noyau dense.
 
 ![Carte neuronale de la mémoire OpenViking — 300 nœuds, 441 liens, légende par type et HUD « carte partielle »](screenshot.png)
 
@@ -41,7 +58,9 @@ partielle »).*
 Sur la page Plugins de ce bureau :
 
 - `profondeur` — niveaux d'arborescence explorés (défaut 5).
-- `max_noeuds` — plafond de nœuds affichés (défaut 300).
+- `max_noeuds` — plafond de nœuds affichés (défaut 400).
+- `sessions_contenu` — afficher le contenu des dossiers sessions en poussière
+  grise (défaut : activé ; désactiver pour une carte souvenirs uniquement).
 
 ## Tests
 

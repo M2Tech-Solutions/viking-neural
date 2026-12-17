@@ -90,18 +90,64 @@ describe("buildGraph", () => {
     expect(small!.importance).toBeGreaterThanOrEqual(0)
   })
 
+  test("priorité aux souvenirs : sessions masquées, dossiers plafonnés, fichiers lourds gardés", () => {
+    const g = buildGraph(
+      [
+        E("viking://user", { dir: true }),
+        E("viking://user/memories", { dir: true }),
+        E("viking://user/sessions", { dir: true }),
+        E("viking://user/sessions/store/messages.jsonl"),
+        E("viking://user/memories/a/a/a.md", { dir: false, abs: "profond", size: 5000 }),
+        E("viking://user/memories/grosse.md", { abs: "mémoire volumineuse", size: 90000 }),
+        E("viking://user/memories/petite.md", { abs: "petite note", size: 10 }),
+      ],
+      { maxNodes: 5, dirDepthCap: 2, hideSessionsContent: true },
+    )
+    const ids = g.nodes.map((n) => n.id)
+    // Contenu des sessions masqué.
+    expect(ids).not.toContain("viking://user/sessions/store/messages.jsonl")
+    expect(ids).toContain("viking://user/sessions")
+    // Dossiers plus profonds que 2 retirés, leur fichier profond conservé.
+    expect(ids).not.toContain("viking://user/memories/a")
+    expect(ids).toContain("viking://user/memories/a/a/a.md")
+    // Priorité : la mémoire volumineuse passe avant la petite note.
+    expect(ids).toContain("viking://user/memories/grosse.md")
+    expect(ids).not.toContain("viking://user/memories/petite.md")
+    expect(g.truncated).toBe(true)
+  })
+
+  test("budget garanti : les dossiers ne mangent pas toutes les places", () => {
+    const many = []
+    for (let d = 1; d <= 10; d++) {
+      many.push(E(`viking://user/niv${d}`, { dir: true }))
+    }
+    for (let f = 0; f < 30; f++) {
+      many.push(E(`viking://user/memories/souvenir-${String(f).padStart(2, "0")}.md`, { abs: `souvenir ${f}`, size: 1000 + f }))
+    }
+    const g = buildGraph(many, { maxNodes: 20 })
+    const nbDirs = g.nodes.filter((n) => n.kind === "dir").length
+    const nbFiles = g.nodes.filter((n) => n.kind === "file").length
+    expect(nbDirs).toBeLessThanOrEqual(9) // 45 % de 20
+    expect(nbFiles).toBeGreaterThanOrEqual(11)
+    expect(g.nodes).toHaveLength(20)
+    expect(g.truncated).toBe(true)
+  })
+
   test("types de nœuds dérivés du chemin", () => {
-    const g = buildGraph([
-      E("viking://user", { dir: true }),
-      E("viking://user/memories", { dir: true }),
-      E("viking://user/memories/preferences/alex/style.md", { abs: "style de communication directe" }),
-      E("viking://user/memories/entities/entreprise/alpha.md", { abs: "entreprise de construction" }),
-      E("viking://user/sessions/oc-x/messages.jsonl"),
-      E("viking://user/memories/acme/base.md", { abs: "contexte global et directives" }),
-      E("viking://resources/projets/gamma.md", { abs: "site web en développement" }),
-      E("viking://agent/skills/web/SKILL.md", { abs: "chercher sur le web" }),
-      E("viking://user/divers/note.txt"),
-    ])
+    const g = buildGraph(
+      [
+        E("viking://user", { dir: true }),
+        E("viking://user/memories", { dir: true }),
+        E("viking://user/memories/preferences/alex/style.md", { abs: "style de communication directe" }),
+        E("viking://user/memories/entities/entreprise/alpha.md", { abs: "entreprise de construction" }),
+        E("viking://user/sessions/oc-x/messages.jsonl"),
+        E("viking://user/memories/acme/base.md", { abs: "contexte global et directives" }),
+        E("viking://resources/projets/gamma.md", { abs: "site web en développement" }),
+        E("viking://agent/skills/web/SKILL.md", { abs: "chercher sur le web" }),
+        E("viking://user/divers/note.txt"),
+      ],
+      { hideSessionsContent: false },
+    )
     const typeOf = (id: string) => g.nodes.find((n) => n.id === id)?.type
     expect(typeOf("viking://user")).toBe("zone")
     expect(typeOf("viking://user/memories")).toBe("dir")

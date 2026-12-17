@@ -20,6 +20,9 @@ const countEl = el("count")
 const statsEl = el("hud-stats")
 const staleEl = el("stale")
 const partialEl = el("partial")
+const activityEl = el("activity")
+const activityLabel = el("activity-label")
+const activityCount = el("activity-count")
 const refreshBtn = el<HTMLButtonElement>("refresh")
 const panel = el("panel")
 const panelBody = el("panel-body")
@@ -55,6 +58,7 @@ const STR: Record<string, Record<Key, string>> = {
     legendSyn: "Lien sémantique",
     stale: "cache antérieur — serveur injoignable",
     partial: "carte partielle",
+    activityOn: "activité",
     ariaCanvas: "Carte interactive tridimensionnelle de la mémoire OpenViking",
     searchLabel: "Rechercher dans la mémoire",
     docTitle: "Mémoire neuronale — OpenViking",
@@ -63,6 +67,7 @@ const STR: Record<string, Record<Key, string>> = {
     seeLess: "Réduire",
     memoErr: "Lecture impossible.",
     memoEmpty: "(mémoire vide)",
+    memoTrunc: "— contenu tronqué (60 000 caractères max)",
     memoOf: "Contenu",
     importance: "Importance",
     tZone: "Zones",
@@ -99,6 +104,7 @@ const STR: Record<string, Record<Key, string>> = {
     legendSyn: "Semantic link",
     stale: "stale cache — server unreachable",
     partial: "partial map",
+    activityOn: "activity",
     ariaCanvas: "Interactive 3D map of the OpenViking memory",
     searchLabel: "Search the memory",
     docTitle: "Neural memory — OpenViking",
@@ -107,6 +113,7 @@ const STR: Record<string, Record<Key, string>> = {
     seeLess: "Collapse",
     memoErr: "Could not read.",
     memoEmpty: "(empty memory)",
+    memoTrunc: "— content truncated (60 000 character cap)",
     memoOf: "Content",
     importance: "Importance",
     tZone: "Zones",
@@ -180,6 +187,7 @@ hintEl.textContent = t("hint")
 panelClose.setAttribute("aria-label", t("close"))
 staleEl.textContent = t("stale")
 partialEl.textContent = t("partial")
+el("activity-on").textContent = t("activityOn")
 document.title = t("docTitle")
 canvas.setAttribute("aria-label", t("ariaCanvas"))
 el("search-label").textContent = t("searchLabel")
@@ -248,9 +256,9 @@ async function loadMemo(id: string, btn: HTMLButtonElement, box: HTMLDivElement)
   btn.disabled = true
   try {
     const res = await fetch(`api/memory?uri=${encodeURIComponent(id)}`)
-    const data = (await res.json()) as MemoPayload
+    const data = (await res.json()) as MemoPayload & { truncated?: boolean }
     if (!data.ok) throw new Error(data.error ?? "?")
-    box.textContent = data.content || t("memoEmpty")
+    box.textContent = (data.content || t("memoEmpty")) + (data.truncated ? `\n\n${t("memoTrunc")}` : "")
     box.hidden = false
     btn.textContent = t("seeLess")
   } catch {
@@ -354,8 +362,48 @@ function applySearch(value: string) {
 const frame = () => {
   if (!engine) return
   engine.tick()
-  engine.draw({ hover, sel, matches, time: performance.now() })
+  engine.draw({ hover, sel, matches, time: performance.now(), activity: activeNodes })
   raf = requestAnimationFrame(frame)
+}
+
+// Activité en direct : sondage du diff des écritures (4 s), flash ambre sur
+// les nœuds touchés, ticker dans le pied de page. Pause quand l'onglet masque.
+const activeNodes = new Map<string, number>()
+let lastPoll = 0
+let activityTimer = 0
+async function pollActivity() {
+  if (!engine || document.hidden) return
+  try {
+    const res = await fetch(`api/activity?since=${lastPoll}`)
+    if (!res.ok) return
+    const data = (await res.json()) as {
+      ok: boolean
+      events: { uri: string; label: string; at: number }[]
+      now: number
+    }
+    if (!data.ok) return
+    lastPoll = data.now
+    if (!data.events.length) {
+      for (const [id, at] of activeNodes) {
+        if (performance.now() - at > 4000) activeNodes.delete(id)
+      }
+      if (!activeNodes.size) activityEl.hidden = true
+      return
+    }
+    const latest = data.events[0]
+    const n = nodeIndex.get(latest.uri)
+    activityLabel.textContent = n ? n.label : latest.label
+    activityCount.textContent = String(data.events.length)
+    activityEl.hidden = false
+    for (const ev of data.events) {
+      if (nodeIndex.has(ev.uri)) activeNodes.set(ev.uri, performance.now())
+    }
+    for (const [id, at] of activeNodes) {
+      if (performance.now() - at > 4000) activeNodes.delete(id)
+    }
+  } catch {
+    // Sondage silencieux : pas de flash si la passerelle respire mal.
+  }
 }
 document.addEventListener("visibilitychange", () => {
   cancelAnimationFrame(raf)
@@ -474,7 +522,9 @@ document.addEventListener("keydown", (e) => {
 })
 
 refreshBtn.addEventListener("click", () => void load(true))
-retryBtn.addEventListener("click", () => void load(false))
+// Réessayer force la passerelle : un cache de 10 min ne doit pas masquer
+// des mémoires ajoutées entre-temps.
+retryBtn.addEventListener("click", () => void load(true))
 panelClose.addEventListener("click", clearSel)
 window.addEventListener("resize", () => engine?.resize())
 
@@ -494,6 +544,12 @@ function initGraph(graph: Graph) {
     `${t("nodes")} ${graph.nodes.length} · ${t("links")} ${graph.edges.length} · ${pct}% ${t("file")} · ${100 - pct}% ${t("dir")}` +
     (graph.truncated ? ` · ${t("partial")}` : "")
   partialEl.hidden = !graph.truncated
+  // Une recherche déjà saisie reste active après un rechargement.
+  if (search.value.trim().length >= 2) applySearch(search.value)
+  else countEl.textContent = ""
+  lastPoll = Date.now()
+  window.clearInterval(activityTimer)
+  activityTimer = window.setInterval(() => void pollActivity(), 4000)
   cancelAnimationFrame(raf)
   raf = requestAnimationFrame(frame)
 }

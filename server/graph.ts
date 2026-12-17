@@ -54,6 +54,10 @@ export type BuildOptions = {
   synapseMin?: number
   perNodeCap?: number
   synapseCap?: number
+  /** Les dossiers plus profonds que ce seuil sont retirés (fichiers conservés). */
+  dirDepthCap?: number
+  /** Masquer le contenu des dossiers « sessions » (bruit système). */
+  hideSessionsContent?: boolean
 }
 
 const ALPHABET = "ABCDEFGHJKMNPQRSTVWXYZ"
@@ -133,8 +137,10 @@ export function buildGraph(entries: TreeEntry[], opts: BuildOptions = {}): Graph
   const synapseMin = opts.synapseMin ?? 0.22
   const perNodeCap = opts.perNodeCap ?? 3
   const synapseCap = opts.synapseCap ?? 400
+  const dirDepthCap = clamp(Math.round(opts.dirDepthCap ?? 6), 1, 12)
+  const hideSessions = opts.hideSessionsContent ?? false
 
-  // Déduplication, puis ordre déterministe : superficiels d'abord, chemin ensuite.
+  // Déduplication.
   const seen = new Set<string>()
   const clean: TreeEntry[] = []
   for (const e of entries) {
@@ -143,12 +149,43 @@ export function buildGraph(entries: TreeEntry[], opts: BuildOptions = {}): Graph
     seen.add(uri)
     clean.push(e)
   }
-  clean.sort(
-    (a, b) => partsOf(a.uri ?? "").length - partsOf(b.uri ?? "").length ||
-      (a.uri ?? "").localeCompare(b.uri ?? ""),
-  )
-  const kept = clean.slice(0, maxNodes)
-  const truncated = clean.length > maxNodes
+
+  // Éligibilité : le contenu des sessions (bruit système) et les dossiers très
+  // profonds sautent — les fichiers profonds se re-rattachent à l'ancêtre gardé.
+  const eligible: TreeEntry[] = []
+  for (const e of clean) {
+    const parts = partsOf(e.uri ?? "")
+    const si = parts.indexOf("sessions")
+    if (hideSessions && si !== -1 && si < parts.length - 1) continue
+    if (e.isDir && parts.length > dirDepthCap) continue
+    eligible.push(e)
+  }
+
+  // Priorité aux vrais souvenirs : les dossiers (peu nombreux après plafond de
+  // profondeur) d'abord, puis les fichiers par volume puis fraîcheur.
+  const dirs = eligible
+    .filter((e) => e.isDir)
+    .sort(
+      (a, b) => partsOf(a.uri ?? "").length - partsOf(b.uri ?? "").length ||
+        (a.uri ?? "").localeCompare(b.uri ?? ""),
+    )
+  const fileWeight = (e: TreeEntry): number => {
+    const size = typeof e.size === "number" && e.size > 0 ? e.size : 0
+    const mod = e.modTime ? Date.parse(e.modTime) : 0
+    return (Number.isFinite(mod) ? mod : 0) + size
+  }
+  const files = eligible
+    .filter((e) => !e.isDir)
+    .sort((a, b) => {
+      const d = fileWeight(b) - fileWeight(a)
+      return d !== 0 ? d : (a.uri ?? "").localeCompare(b.uri ?? "")
+    })
+  // Budget garanti : les dossiers ne peuvent pas manger toutes les places —
+  // 45 % max de dossiers, le reste en vrais souvenirs (fichiers).
+  const dirBudget = Math.min(dirs.length, Math.ceil(maxNodes * 0.45))
+  const fileBudget = maxNodes - dirBudget
+  const kept = [...dirs.slice(0, dirBudget), ...files.slice(0, fileBudget)]
+  const truncated = dirs.length + files.length > maxNodes
 
   // Placement des tailles de contenu (octets) — entre dans l'importance.
   const sizes = new Map<string, number>()

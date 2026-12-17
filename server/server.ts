@@ -8,7 +8,7 @@
 // installs import index.html from a snapshot. Only development previews
 // hot-reload edits.
 
-import { mkdir } from "node:fs/promises"
+import { chmod, mkdir } from "node:fs/promises"
 
 const HOME = process.env.HOME ?? "/home/agent"
 
@@ -34,12 +34,14 @@ export const num = (v: unknown, def: number, min: number, max: number): number =
 
 export const options = async (
   file: string = CONFIG_FILE,
-): Promise<{ depth: number; maxNodes: number }> => {
+): Promise<{ depth: number; maxNodes: number; showSessions: boolean }> => {
   const s = await readSettings(file)
   const c = s.configs ?? {}
+  const rawSessions = c.sessions_contenu
   return {
     depth: num(c.profondeur, 5, 1, 12),
-    maxNodes: num(c.max_noeuds, 300, 20, 1500),
+    maxNodes: num(c.max_noeuds, 400, 20, 1500),
+    showSessions: rawSessions === undefined ? true : rawSessions === true || rawSessions === "true",
   }
 }
 
@@ -98,6 +100,10 @@ export type BuildOptions = {
   synapseMin?: number
   perNodeCap?: number
   synapseCap?: number
+  /** Les dossiers plus profonds que ce seuil sont retirés (fichiers conservés). */
+  dirDepthCap?: number
+  /** Masquer le contenu des dossiers « sessions » (bruit système). */
+  hideSessionsContent?: boolean
 }
 
 const ALPHABET = "ABCDEFGHJKMNPQRSTVWXYZ"
@@ -177,8 +183,10 @@ export function buildGraph(entries: TreeEntry[], opts: BuildOptions = {}): Graph
   const synapseMin = opts.synapseMin ?? 0.22
   const perNodeCap = opts.perNodeCap ?? 3
   const synapseCap = opts.synapseCap ?? 400
+  const dirDepthCap = clamp(Math.round(opts.dirDepthCap ?? 6), 1, 12)
+  const hideSessions = opts.hideSessionsContent ?? false
 
-  // Déduplication, puis ordre déterministe : superficiels d'abord, chemin ensuite.
+  // Déduplication.
   const seen = new Set<string>()
   const clean: TreeEntry[] = []
   for (const e of entries) {
@@ -187,12 +195,43 @@ export function buildGraph(entries: TreeEntry[], opts: BuildOptions = {}): Graph
     seen.add(uri)
     clean.push(e)
   }
-  clean.sort(
-    (a, b) => partsOf(a.uri ?? "").length - partsOf(b.uri ?? "").length ||
-      (a.uri ?? "").localeCompare(b.uri ?? ""),
-  )
-  const kept = clean.slice(0, maxNodes)
-  const truncated = clean.length > maxNodes
+
+  // Éligibilité : le contenu des sessions (bruit système) et les dossiers très
+  // profonds sautent — les fichiers profonds se re-rattachent à l'ancêtre gardé.
+  const eligible: TreeEntry[] = []
+  for (const e of clean) {
+    const parts = partsOf(e.uri ?? "")
+    const si = parts.indexOf("sessions")
+    if (hideSessions && si !== -1 && si < parts.length - 1) continue
+    if (e.isDir && parts.length > dirDepthCap) continue
+    eligible.push(e)
+  }
+
+  // Priorité aux vrais souvenirs : les dossiers (peu nombreux après plafond de
+  // profondeur) d'abord, puis les fichiers par volume puis fraîcheur.
+  const dirs = eligible
+    .filter((e) => e.isDir)
+    .sort(
+      (a, b) => partsOf(a.uri ?? "").length - partsOf(b.uri ?? "").length ||
+        (a.uri ?? "").localeCompare(b.uri ?? ""),
+    )
+  const fileWeight = (e: TreeEntry): number => {
+    const size = typeof e.size === "number" && e.size > 0 ? e.size : 0
+    const mod = e.modTime ? Date.parse(e.modTime) : 0
+    return (Number.isFinite(mod) ? mod : 0) + size
+  }
+  const files = eligible
+    .filter((e) => !e.isDir)
+    .sort((a, b) => {
+      const d = fileWeight(b) - fileWeight(a)
+      return d !== 0 ? d : (a.uri ?? "").localeCompare(b.uri ?? "")
+    })
+  // Budget garanti : les dossiers ne peuvent pas manger toutes les places —
+  // 45 % max de dossiers, le reste en vrais souvenirs (fichiers).
+  const dirBudget = Math.min(dirs.length, Math.ceil(maxNodes * 0.45))
+  const fileBudget = maxNodes - dirBudget
+  const kept = [...dirs.slice(0, dirBudget), ...files.slice(0, fileBudget)]
+  const truncated = dirs.length + files.length > maxNodes
 
   // Placement des tailles de contenu (octets) — entre dans l'importance.
   const sizes = new Map<string, number>()
@@ -351,12 +390,18 @@ async function rpc(method: string, params: unknown): Promise<unknown> {
   return body.result
 }
 
-const ensureSession = async (): Promise<void> => {
-  if (sessionId || sessionReady) return
+// Poignée de main MCP partagée : les N zones parallèles de buildLive
+// réutilisent la même initialisation en cours au lieu d'en ouvrir N. La
+// passerelle peut être sans état (aucun « mcp-session-id » renvoyé) : une
+// seule négociation suffit, les appels suivants partent directement en
+// tools/call.
+let sessionPromise: Promise<void> | null = null
+
+const initSession = async (): Promise<void> => {
   await rpc("initialize", {
     protocolVersion: "2025-06-18",
     capabilities: {},
-    clientInfo: { name: "viking-neural", version: "0.1.3" },
+    clientInfo: { name: "viking-neural", version: "0.3.0" },
   })
   sessionReady = true
   try {
@@ -371,6 +416,16 @@ const ensureSession = async (): Promise<void> => {
   }
 }
 
+const ensureSession = (): Promise<void> => {
+  if (sessionId || sessionReady) return Promise.resolve()
+  if (!sessionPromise) {
+    sessionPromise = initSession().finally(() => {
+      sessionPromise = null
+    })
+  }
+  return sessionPromise
+}
+
 export const vikingConfigured = (): boolean => BASE !== "" && KEY !== ""
 
 const resultText = (result: unknown): string => {
@@ -380,32 +435,40 @@ const resultText = (result: unknown): string => {
 
 /** Arborescence OpenViking, avec relance une fois si la session a expiré.
  *
- * Passerelle ≥ 1.27 : l'outil « tree » renvoie un arbre indenté TEXTUEL (plus
- * de tableau JSON) — on construit l'arbre avec l'outil « list » paginé
- * (« [dir] nom » / « [file] nom » par ligne, « (more entries available…) » en
- * fin de page). Une passerelle plus ancienne (outil « list » inconnu) retombe
- * sur « tree » et son tableau JSON d'origine.
+ * Métadonnées d'abord : l'outil « tree » renvoie le tableau JSON complet
+ * (uri, size, isDir, modTime, abstract) — contrat vérifié sur la passerelle
+ * de ce bureau ; il nourrit l'activité en direct, les synapses et
+ * l'importance. Si « tree » est indisponible ou ne répond plus en JSON
+ * (arbre textuel des passerelles récentes), la structure se reconstruit par
+ * « list » paginé — noms seuls, voir walkList : activité et synapses y sont
+ * dégradées faute de métadonnées (documenté dans CONFIG.md).
  */
 export async function fetchTree(uri: string, levelLimit: number, nodeLimit: number): Promise<TreeEntry[]> {
   if (!vikingConfigured()) throw new Error("openviking_unconfigured")
   const depth = Math.max(1, Math.min(12, Math.round(levelLimit) || 1))
   const budget = Math.max(1, Math.round(nodeLimit) || 1)
-  const call = async (): Promise<TreeEntry[]> => walkList(uri, depth, budget)
+  const treeJson = async (): Promise<TreeEntry[]> => {
+    const result = await rpc("tools/call", {
+      name: "tree",
+      arguments: { uri, level_limit: levelLimit, node_limit: nodeLimit },
+    })
+    const arr: unknown = JSON.parse(resultText(result))
+    if (!Array.isArray(arr)) throw new Error("tree_payload_textuel")
+    return arr as TreeEntry[]
+  }
   try {
     await ensureSession()
-    return await call()
+    return await treeJson()
   } catch (err) {
     const msg = (err as Error).message ?? ""
-    if (/unknown tool|tool not found/i.test(msg)) {
-      // Passerelle plus ancienne : « tree » renvoyait un tableau JSON.
-      return await legacyTree(uri, depth, budget)
-    }
     if (msg === "session_expired") {
       // rpc() a déjà vidé la session expirée : re-négocier avant de relancer.
       await ensureSession()
-      return await call()
+      return await treeJson()
     }
-    throw err
+    // « tree » indisponible ou non JSON : structure par « list » paginé.
+    // Une passerelle morte échoue ici aussi et se propage telle quelle.
+    return await walkList(uri, depth, budget)
   }
 }
 
@@ -455,7 +518,8 @@ export const joinChildUri = (parent: string, name: string): string =>
 
 /** Descend « depth » niveaux sous « uri » par « list » paginé, plafonné à
  * « budget » entrées au total (DFS ordonné : le listing d'abord, puis les
- * sous-dossiers tant que le budget tient). */
+ * sous-dossiers tant que le budget tient). Chemin de repli sans
+ * métadonnées — voir fetchTree. */
 const walkList = async (uri: string, depth: number, budget: number): Promise<TreeEntry[]> => {
   const out: TreeEntry[] = []
   const visit = async (dir: string, level: number): Promise<void> => {
@@ -476,17 +540,6 @@ const walkList = async (uri: string, depth: number, budget: number): Promise<Tre
   }
   await visit(uri, depth)
   return out
-}
-
-/** Ancien contrat (passerelle < 1.27) : « tree » renvoie un tableau JSON. */
-const legacyTree = async (uri: string, levelLimit: number, nodeLimit: number): Promise<TreeEntry[]> => {
-  const result = await rpc("tools/call", {
-    name: "tree",
-    arguments: { uri, level_limit: levelLimit, node_limit: nodeLimit },
-  })
-  const arr: unknown = JSON.parse(resultText(result))
-  if (!Array.isArray(arr)) throw new Error("tree_payload_inattendu")
-  return arr as TreeEntry[]
 }
 
 /** Contenu complet d'une mémoire (outil MCP « read »), avec relance une fois. */
@@ -532,7 +585,7 @@ const TTL_MS = 10 * 60_000
 // appel par zone avec la profondeur restante. Une zone qui échoue ne prive
 // pas les autres — sa branche reste au niveau du dossier racine.
 const buildLive = async (): Promise<Graph> => {
-  const { depth, maxNodes } = await options()
+  const { depth, maxNodes, showSessions } = await options()
   const roots = await fetchTree("viking://", 1, 100)
   const per = Math.max(1, depth - 1)
   const branches = await Promise.all([
@@ -542,7 +595,11 @@ const buildLive = async (): Promise<Graph> => {
       .filter((u): u is string => typeof u === "string" && u.trim() !== "")
       .map((uri) => fetchTree(uri, per, maxNodes * 3).catch(() => [] as TreeEntry[])),
   ])
-  return buildGraph(branches.flat(), { maxNodes })
+  return buildGraph(branches.flat(), {
+    maxNodes,
+    dirDepthCap: 6,
+    hideSessionsContent: !showSessions,
+  })
 }
 
 const serveGraph = async (refresh: boolean): Promise<Response> => {
@@ -561,6 +618,8 @@ const serveGraph = async (refresh: boolean): Promise<Response> => {
     try {
       await mkdir(DATA_DIR, { recursive: true })
       await Bun.write(CACHE_FILE, payload)
+      // Le cache contient des extraits de mémoire : lisible par le propriétaire seul.
+      await chmod(CACHE_FILE, 0o600)
     } catch {
       // Cache non bloquant : la réponse part même si l'écriture échoue.
     }
@@ -598,6 +657,65 @@ const serveMemory = async (uri: string | null): Promise<Response> => {
   }
 }
 
+// ===== Activité en direct ====================================================
+// Diff des écritures : on relit l'arborescence (même ventilation par zone)
+// et on ne garde que ce qui a changé depuis « since » — c'est la trace
+// visible de la pensée au travail (remember, edit, write). Le résultat est
+// partagé 3 s pour ne pas marteler la passerelle si plusieurs clients sondent.
+type ActivityEvent = { uri: string; label: string; at: number }
+
+let activityCache: { polledAt: number; events: ActivityEvent[] } | null = null
+let activityPolling = false
+
+const pollActivity = async (): Promise<void> => {
+  const { depth, maxNodes } = await options()
+  const roots = await fetchTree("viking://", 1, 100)
+  const per = Math.max(1, depth - 1)
+  const branches = await Promise.all([
+    Promise.resolve(roots),
+    ...roots
+      .map((r) => r.uri)
+      .filter((u): u is string => typeof u === "string" && u.trim() !== "")
+      .map((uri) => fetchTree(uri, per, maxNodes * 3).catch(() => [] as TreeEntry[])),
+  ])
+  const events: ActivityEvent[] = []
+  for (const e of branches.flat()) {
+    if (!e.uri || !e.modTime) continue
+    const at = Date.parse(e.modTime)
+    if (!Number.isFinite(at)) continue
+    const parts = e.uri.replace(/^viking:\/\//, "").split("/").filter(Boolean)
+    events.push({ uri: e.uri, label: parts[parts.length - 1] ?? e.uri, at })
+  }
+  events.sort((a, b) => b.at - a.at)
+  activityCache = { polledAt: Date.now(), events: events.slice(0, 120) }
+}
+
+const serveActivity = async (since: number): Promise<Response> => {
+  if (!vikingConfigured()) {
+    return Response.json({ ok: false, error: "openviking_unconfigured" })
+  }
+  if (!activityCache) {
+    // Premier sondage : réponse synchrone (la passerelle répond en <2 s).
+    try {
+      await pollActivity()
+    } catch {
+      return Response.json({ ok: false, error: "gateway_error" }, { status: 502 })
+    }
+  } else if (Date.now() - activityCache.polledAt > 3000 && !activityPolling) {
+    // Rafraîchissement en arrière-plan, la réponse part du cache existant.
+    activityPolling = true
+    pollActivity()
+      .catch(() => {
+        activityCache = null
+      })
+      .finally(() => {
+        activityPolling = false
+      })
+  }
+  const events = (activityCache?.events ?? []).filter((e) => e.at > since).slice(0, 60)
+  return Response.json({ ok: true, events, now: Date.now() })
+}
+
 // The "/" route branches on the mode: the HTML import is only valid as a
 // static routes value, so pick the table before the server starts. Startup
 // stays behind import.meta.main: tests import the pure functions above
@@ -626,6 +744,9 @@ if (import.meta.main) {
       if (url.pathname === "/api/ping") return Response.json({ pong: Date.now() })
       if (url.pathname === "/api/graph") return await serveGraph(url.searchParams.get("refresh") === "1")
       if (url.pathname === "/api/memory") return await serveMemory(url.searchParams.get("uri"))
+    if (url.pathname === "/api/activity") {
+      return await serveActivity(Number(url.searchParams.get("since") ?? "0") || 0)
+    }
       return new Response("not found", { status: 404 })
     },
   })

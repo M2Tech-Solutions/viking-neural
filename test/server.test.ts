@@ -51,6 +51,18 @@ beforeAll(async () => {
         })
       }
       if (body.method === "notifications/initialized") return new Response(null, { status: 202 })
+      if (body.method === "tools/call" && body.params?.name === "tree" && session === "sess-test") {
+        // Contrat métadonnées : tableau JSON complet (uri, size, isDir,
+        // modTime, rel_path, abstract) — le chemin primaire vérifié.
+        return new Response(
+          JSON.stringify({
+            jsonrpc: "2.0",
+            id: body.id ?? 0,
+            result: { content: [{ type: "text", text: JSON.stringify(FIXTURE) }] },
+          }),
+          { headers: { "content-type": "application/json" } },
+        )
+      }
       if (body.method === "tools/call" && body.params?.name === "list" && session === "sess-test") {
         const args = body.params.arguments as { uri?: string; offset?: number }
         const lines = LISTING[args?.uri ?? ""] ?? []
@@ -166,7 +178,7 @@ describe("serveur de page", () => {
     expect((await fetch(url("/api/graph?refresh=1&x=1"))).status).toBe(401)
   })
 
-  test("passerelle sans « list » (arbre JSON historique) : repli sur « tree »", async () => {
+  test("passerelle historique sans « list » : l'arbre JSON sert directement", async () => {
     const portL = 48216 // hors 4740-4759
     const homeL = await mkdtemp(join(tmpdir(), "vn-legacy-"))
     const legacy = Bun.serve({
@@ -243,6 +255,100 @@ describe("serveur de page", () => {
       if (homeL.startsWith(tmpdir())) await rm(homeL, { recursive: true, force: true })
     }
   })
+
+  test("passerelle sans « tree » : structure par « list » paginé, métadonnées dégradées", async () => {
+    const portF = 48217 // hors 4740-4759
+    const homeF = await mkdtemp(join(tmpdir(), "vn-listfallback-"))
+    const fallback = Bun.serve({
+      port: 0,
+      fetch: async (req: Request) => {
+        let body: { id?: number; method?: string; params?: { name?: string } } = {}
+        try {
+          body = (await req.json()) as typeof body
+        } catch {
+          return new Response("bad json", { status: 400 })
+        }
+        const session = req.headers.get("mcp-session-id") ?? ""
+        if (body.method === "initialize") {
+          return new Response(JSON.stringify({ jsonrpc: "2.0", id: body.id ?? 0, result: {} }), {
+            headers: { "content-type": "application/json", "mcp-session-id": "sess-fallback" },
+          })
+        }
+        if (body.method === "notifications/initialized") return new Response(null, { status: 202 })
+        if (body.method === "tools/call" && session === "sess-fallback") {
+          if (body.params?.name === "tree") {
+            // Passerelle récente : « tree » n'est plus un tableau JSON.
+            return new Response(
+              JSON.stringify({
+                jsonrpc: "2.0",
+                id: body.id ?? 0,
+                error: { message: "Unknown tool: tree" },
+              }),
+              { status: 400, headers: { "content-type": "application/json" } },
+            )
+          }
+          if (body.params?.name === "list") {
+            const args = body.params.arguments as { uri?: string; offset?: number }
+            const lines = LISTING[args?.uri ?? ""] ?? []
+            const offset = Math.max(0, Math.round(Number(args?.offset ?? 0)))
+            const page = lines.slice(offset, offset + 100)
+            const text = page.length
+              ? page.map((e) => `[${e.isDir ? "dir" : "file"}] ${e.name}`).join("\n")
+              : `(no entries under ${args?.uri ?? ""})`
+            return new Response(
+              JSON.stringify({
+                jsonrpc: "2.0",
+                id: body.id ?? 0,
+                result: { content: [{ type: "text", text }] },
+              }),
+              { headers: { "content-type": "application/json" } },
+            )
+          }
+        }
+        return new Response(
+          JSON.stringify({ jsonrpc: "2.0", id: body.id ?? 0, error: { message: "mock_unknown" } }),
+          { status: 400, headers: { "content-type": "application/json" } },
+        )
+      },
+    })
+    const procF = Bun.spawn(["bun", "run", new URL("../server/server.ts", import.meta.url).pathname], {
+      env: {
+        ...process.env,
+        HOME: homeF,
+        OPEN_BOT_PAGE_PORT: String(portF),
+        OPEN_BOT_PAGE_TOKEN: TOKEN,
+        OPENVIKING_URL: `http://127.0.0.1:${fallback.port}`,
+        OPENVIKING_API_KEY: "mock-key",
+      },
+      stdout: "ignore",
+      stderr: "ignore",
+    })
+    try {
+      let up = false
+      for (let i = 0; i < 50 && !up; i++) {
+        up = await fetch(`http://127.0.0.1:${portF}/healthz`).then((r) => r.ok).catch(() => false)
+        if (!up) await new Promise((r) => setTimeout(r, 100))
+      }
+      expect(up).toBe(true)
+      const res = await fetch(`http://127.0.0.1:${portF}/api/graph`, { headers: auth })
+      expect(res.status).toBe(200)
+      const data = (await res.json()) as { ok: boolean; graph: { nodes: { id: string; snippet: string }[] } }
+      expect(data.ok).toBe(true)
+      expect(data.graph.nodes.map((n) => n.id)).toContain("viking://user/memo.md")
+      // Contrat dégradé documenté : noms seuls → aucun abstract, l'activité
+      // en direct ne peut pas se déclencher (aucun modTime exposé).
+      expect(data.graph.nodes.every((n) => n.snippet === "")).toBe(true)
+      const act = await fetch(`http://127.0.0.1:${portF}/api/activity?since=0`, { headers: auth })
+      expect(act.status).toBe(200)
+      const actData = (await act.json()) as { ok: boolean; events: unknown[] }
+      expect(actData.ok).toBe(true)
+      expect(actData.events).toHaveLength(0)
+    } finally {
+      procF.kill()
+      fallback.stop(true)
+      if (homeF.startsWith(tmpdir())) await rm(homeF, { recursive: true, force: true })
+    }
+  })
 })
 
 describe("analyse du listing « list »", () => {
@@ -304,6 +410,19 @@ describe("serveur de page (suite)", () => {
     const data = (await res.json()) as { ok: boolean; content: string }
     expect(data.ok).toBe(true)
     expect(data.content).toContain("Contenu complet")
+  })
+
+  test("activité : écritures depuis un instant, sans jeton 401, filtrage", async () => {
+    expect((await fetch(url("/api/activity?since=0"))).status).toBe(401)
+    const res = await fetch(url("/api/activity?since=0"), { headers: auth })
+    expect(res.status).toBe(200)
+    const data = (await res.json()) as { ok: boolean; events: { uri: string; at: number }[] }
+    expect(data.ok).toBe(true)
+    expect(data.events.some((e) => e.uri === "viking://user/memo.md")).toBe(true)
+    const res2 = await fetch(url(`/api/activity?since=${Date.now() + 86400000}`), { headers: auth })
+    const data2 = (await res2.json()) as { ok: boolean; events: unknown[] }
+    expect(data2.ok).toBe(true)
+    expect(data2.events).toHaveLength(0)
   })
 
   test("cache périmé servi (stale:true) quand la passerelle est morte", async () => {

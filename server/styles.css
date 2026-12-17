@@ -373,7 +373,41 @@ body {
   color: rgb(var(--net-danger));
 }
 #partial {
-  color: var(--accent);
+  color: rgb(var(--net-synapse));
+}
+#activity {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: rgb(var(--net-amber));
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+}
+#activity[hidden] {
+  display: none;
+}
+.adot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: rgb(var(--net-amber));
+  animation: apulse 1.2s ease-in-out infinite;
+}
+@keyframes apulse {
+  0%,
+  100% {
+    opacity: 0.35;
+    transform: scale(0.8);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.25);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .adot {
+    animation: none;
+  }
 }
 #stale,
 #partial {

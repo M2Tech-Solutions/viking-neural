@@ -22,7 +22,8 @@ Change with `ob-plugin settings viking-neural KEY=value` (or the Plugins page).
 | key | type | default | what to ask the user |
 | --- | ---- | ------- | -------------------- |
 | profondeur | number | 5 | How many tree levels to explore (1-12). Raise it only if the map misses deep items. |
-| max_noeuds | number | 300 | Node cap on the canvas (20-1500). Lower it if the map feels crowded; raise it for large memories. |
+| max_noeuds | number | 400 | Node cap on the canvas (20-1500). Lower it if the map feels crowded; raise it for large memories. |
+| sessions_contenu | bool | true | Show the contents of system « sessions » folders as dim gray dust. Turn off for a memory-only map. |
 
 ## Vault keys
 
@@ -34,6 +35,19 @@ The dashboard's language arrives on the app frame URL as `?lang=` (and on
 every proxied request as `x-open-bot-language`). The UI ships French and
 English and reads the frame parameter at render time; the dashboard language
 setting drives which one shows. Do not build another language selector.
+
+## Gateway modes
+
+- Metadata first: the map is built from the gateway's « tree » tool (JSON
+  with uri, size, isDir, modTime, abstract) — the verified contract of this
+  desktop's gateway. The live-activity ticker (« ACTIVITÉ »), semantic
+  synapses and the size half of node importance all read those metadata.
+- Fallback only: when « tree » is unknown or no longer answers in JSON
+  (textual tree on newer gateways), the structure is rebuilt from the
+  paginated « list » tool (names only). The map still draws, but the ticker
+  stays empty and semantic synapses thin out — that mode exposes no
+  metadata. Do not promise ticker events or rich snippets on that path;
+  say the map runs in degraded (structure-only) mode.
 
 ## Walkthrough
 
@@ -55,6 +69,9 @@ setting drives which one shows. Do not build another language selector.
 - « Mémoire injoignable » (gateway_error) : the OpenViking gateway answered
   an error — check its health, then press « Réessayer ». If a stale-cache
   notice is visible, the last good map is still shown.
+- « ACTIVITÉ » ticker : shows live memory writes (remember, edit, write) with
+  the touched node flashing amber. The gateway does not expose memory reads,
+  so only writes appear.
 - Empty map with « Aucune mémoire indexée » : the memory has no entries at
   its root yet; add memories, then press « Réessayer ».
 - Map feels slow or crowded : lower `max_noeuds` (e.g. 150) or `profondeur`.

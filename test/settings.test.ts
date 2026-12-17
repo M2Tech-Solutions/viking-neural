@@ -15,19 +15,23 @@ describe("num / options", () => {
     expect(num(4, 5, 1, 12)).toBe(4)
   })
 
-  test("options : fichier absent → défauts (profondeur 5, max_noeuds 300)", async () => {
+  test("options : fichier absent → défauts (profondeur 5, max_noeuds 400, sessions visibles)", async () => {
     expect(await options("/n/existe/pas/plugin-viking-neural.json")).toEqual({
       depth: 5,
-      maxNodes: 300,
+      maxNodes: 400,
+      showSessions: true,
     })
   })
 
   test("options : lit configs et borne les valeurs hors limites", async () => {
     const dir = await mkdtemp(join(tmpdir(), "vn-settings-"))
     const file = join(dir, "plugin-viking-neural.json")
-    await writeFile(file, JSON.stringify({ configs: { profondeur: 99, max_noeuds: "trop" } }))
+    await writeFile(
+      file,
+      JSON.stringify({ configs: { profondeur: 99, max_noeuds: "trop", sessions_contenu: true } }),
+    )
     try {
-      expect(await options(file)).toEqual({ depth: 12, maxNodes: 300 })
+      expect(await options(file)).toEqual({ depth: 12, maxNodes: 400, showSessions: true })
     } finally {
       await rm(dir, { recursive: true, force: true })
     }
