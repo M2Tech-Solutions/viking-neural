@@ -48,10 +48,12 @@ setting drives which one shows. Do not build another language selector.
   synapses and the size half of node importance all read those metadata.
 - Fallback only: when « tree » is unknown or no longer answers in JSON
   (textual tree on newer gateways), the structure is rebuilt from the
-  paginated « list » tool (names only). The map still draws, but the ticker
-  stays empty and semantic synapses thin out — that mode exposes no
-  metadata. Do not promise ticker events or rich snippets on that path;
-  say the map runs in degraded (structure-only) mode.
+  paginated « list » tool (names only). The map still draws and a
+  « structure seule » / « structure only » badge appears in the footer
+  (`degraded` flag on `/api/graph`) — but the ticker stays empty and
+  semantic synapses thin out, because that mode exposes no metadata. Do not
+  promise ticker events or rich snippets on that path; say the map runs in
+  degraded (structure-only) mode.
 
 ## Live activity
 

@@ -85,7 +85,7 @@ const mockGateway = (opts: { tree: boolean } = { tree: true }) =>
         )
       }
       if (name === "list") {
-        const args = body.params.arguments as { uri?: string; offset?: number } | undefined
+        const args = body.params?.arguments as { uri?: string; offset?: number } | undefined
         const lines = LISTING[args?.uri ?? ""] ?? []
         const offset = Math.max(0, Math.round(Number(args?.offset ?? 0)))
         const page = lines.slice(offset, offset + 100)
@@ -103,7 +103,7 @@ const mockGateway = (opts: { tree: boolean } = { tree: true }) =>
         )
       }
       if (name === "read") {
-        const args = body.params.arguments as { uris?: string } | undefined
+        const args = body.params?.arguments as { uris?: string } | undefined
         if (args?.uris === "viking://user/memo.md") {
           return new Response(
             JSON.stringify({
@@ -129,6 +129,12 @@ const spawnServer = (env: Record<string, string | undefined>) =>
     stderr: "ignore",
   })
 
+// Tue le serveur et attend sa sortie (2 s max) : pas de fuite entre suites.
+const killProc = async (p: Bun.Subprocess<"ignore", "ignore", "ignore">): Promise<void> => {
+  p.kill()
+  await Promise.race([p.exited, new Promise<void>((r) => setTimeout(() => r(), 2000))])
+}
+
 const waitHealthy = async (port: number): Promise<boolean> => {
   for (let i = 0; i < 60; i++) {
     const ok = await fetch(`http://127.0.0.1:${port}/healthz`).then((r) => r.ok).catch(() => false)
@@ -139,7 +145,7 @@ const waitHealthy = async (port: number): Promise<boolean> => {
 }
 
 let home = ""
-let mock: Bun.Server | undefined
+let mock: ReturnType<typeof Bun.serve> | undefined
 let proc: Bun.Subprocess<"ignore", "ignore", "ignore"> | undefined
 
 beforeAll(async () => {
@@ -150,13 +156,17 @@ beforeAll(async () => {
 }, 20000)
 
 afterAll(async () => {
-  proc?.kill()
   mock?.stop(true)
+  if (proc) await killProc(proc)
   // Ne supprimer que le dossier temporaire créé par ce test.
   if (home.startsWith(tmpdir())) await rm(home, { recursive: true, force: true })
 })
 
 const url = (path: string) => `http://127.0.0.1:${PORT}${path}`
+
+// Bun accepte des en-têtes personnalisés sur le client WebSocket (extension
+// Bun absente du lib DOM) — contournement de typage local uniquement.
+const wsHeaders = (headers: Record<string, string>) => ({ headers }) as unknown as string[]
 
 describe("serveur de page (framework)", () => {
   test("healthz : sonde ouverte sans jeton", async () => {
@@ -182,8 +192,10 @@ describe("serveur de page (framework)", () => {
   test("chemin heureux : graphe de la passerelle factice, cache écrit", async () => {
     const res = await fetch(url("/api/graph"), { headers: OWNER })
     expect(res.status).toBe(200)
-    const data = (await res.json()) as { ok: boolean; graph: { nodes: { id: string }[] } }
+    const data = (await res.json()) as { ok: boolean; degraded: boolean; graph: { nodes: { id: string }[] } }
     expect(data.ok).toBe(true)
+    // Métadonnées « tree » disponibles : pas de mode dégradé.
+    expect(data.degraded).toBe(false)
     expect(data.graph.nodes.map((n) => n.id)).toContain("viking://user/memo.md")
     const cachePath = join(home, ".open-bot", "pages-data", "viking-neural", "graph.json")
     expect((await stat(cachePath)).isFile()).toBe(true)
@@ -209,7 +221,7 @@ describe("serveur de page (framework)", () => {
 
   test("activité par WebSocket : instantané puis événements poussés", async () => {
     const messages: string[] = []
-    const ws = new WebSocket(`ws://127.0.0.1:${PORT}/api/ws`, { headers: OWNER })
+    const ws = new WebSocket(`ws://127.0.0.1:${PORT}/api/ws`, wsHeaders(OWNER))
     ws.onmessage = (ev) => messages.push(String(ev.data))
     // L'ouverture envoie un instantané {type:"activity"} ; la marche lancée
     // pour le premier client diffuse ensuite les écritures de la passerelle.
@@ -236,7 +248,7 @@ describe("serveur de page (framework)", () => {
       new Promise<boolean>((resolve) => {
         let opened = false
         const ws = headers
-          ? new WebSocket(`ws://127.0.0.1:${PORT}/api/ws`, { headers })
+          ? new WebSocket(`ws://127.0.0.1:${PORT}/api/ws`, wsHeaders(headers))
           : new WebSocket(`ws://127.0.0.1:${PORT}/api/ws`)
         ws.onopen = () => {
           opened = true
@@ -264,8 +276,8 @@ describe("serveur de page (framework)", () => {
       expect(data.ok).toBe(true)
       expect(data.graph.nodes.map((n) => n.id)).toContain("viking://user/memo.md")
     } finally {
-      procL.kill()
       legacy.stop(true)
+      await killProc(procL)
       if (homeL.startsWith(tmpdir())) await rm(homeL, { recursive: true, force: true })
     }
   })
@@ -279,14 +291,19 @@ describe("serveur de page (framework)", () => {
       expect(await waitHealthy(portF)).toBe(true)
       const res = await fetch(`http://127.0.0.1:${portF}/api/graph`, { headers: OWNER })
       expect(res.status).toBe(200)
-      const data = (await res.json()) as { ok: boolean; graph: { nodes: { id: string; snippet: string }[] } }
+      const data = (await res.json()) as {
+        ok: boolean
+        degraded: boolean
+        graph: { nodes: { id: string; snippet: string }[] }
+      }
       expect(data.ok).toBe(true)
       expect(data.graph.nodes.map((n) => n.id)).toContain("viking://user/memo.md")
-      // Contrat dégradé documenté : noms seuls → aucun abstract.
+      // Contrat dégradé documenté : repli « list » → badge annoncé.
+      expect(data.degraded).toBe(true)
       expect(data.graph.nodes.every((n) => n.snippet === "")).toBe(true)
     } finally {
-      procF.kill()
       fallback.stop(true)
+      await killProc(procF)
       if (homeF.startsWith(tmpdir())) await rm(homeF, { recursive: true, force: true })
     }
   })
@@ -318,7 +335,7 @@ describe("serveur de page (framework)", () => {
       expect(data.ok).toBe(true)
       expect(data.stale).toBe(true)
     } finally {
-      proc3.kill()
+      await killProc(proc3)
       // Ne supprimer que le dossier temporaire créé par ce test.
       if (home3.startsWith(tmpdir())) await rm(home3, { recursive: true, force: true })
     }
@@ -337,12 +354,14 @@ describe("serveur de page (framework)", () => {
     })
     try {
       expect(await waitHealthy(port2)).toBe(true)
+      // Aucun jeton configuré : même un en-tête page ne peut pas appairer
+      // (isConfiguredToken refuse « ») — tout est 401, jamais 403.
       expect((await fetch(`http://127.0.0.1:${port2}/api/graph`)).status).toBe(401)
       expect(
         (await fetch(`http://127.0.0.1:${port2}/api/graph`, { headers: PAGE_ONLY })).status,
-      ).toBe(403)
+      ).toBe(401)
     } finally {
-      proc2.kill()
+      await killProc(proc2)
       // Ne supprimer que le dossier temporaire créé par ce test.
       if (home2.startsWith(tmpdir())) await rm(home2, { recursive: true, force: true })
     }

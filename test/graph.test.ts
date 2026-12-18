@@ -1,6 +1,7 @@
 // Tests hors ligne de la construction du graphe (aucun réseau, aucun DOM).
 import { describe, expect, test } from "bun:test"
 import { buildGraph, codeFor, normalize } from "../server/server"
+import { buildGraph as buildUiGraph } from "../server/graph"
 
 const E = (uri: string, opts: { dir?: boolean; abs?: string; size?: number } = {}) => ({
   uri,
@@ -23,6 +24,14 @@ describe("buildGraph", () => {
     E("viking://user/memories/dup.md"),
     E("viking://user/memories/dup.md"), // doublon à éliminer
   ]
+
+  test("copie contractuelle : buildGraph serveur ≡ buildGraph UI (garde-fou de dérive)", () => {
+    // server.ts embarque une copie contractuelle de graph.ts (installations
+    // figées) : une future modification d'une seule copie doit casser ce test.
+    expect(buildGraph(tree, { maxNodes: 60, synapseMin: 0.25 })).toEqual(
+      buildUiGraph(tree, { maxNodes: 60, synapseMin: 0.25 }),
+    )
+  })
 
   test("nœuds dédupliqués et arêtes parent→enfant", () => {
     const g = buildGraph(tree, { maxNodes: 100 })

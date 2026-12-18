@@ -25,8 +25,12 @@ lecture complète.
   `configs` ; le fichier écrit par le tableau de bord utilise `settings`
   (lues désormais via le framework). `profondeur`, `max_noeuds` et
   `sessions_contenu` s'appliquent vraiment.
+- Mode dégradé annoncé : si la passerelle ne fournit plus les métadonnées
+  d'arbre, la carte affiche un badge « structure seule » au lieu d'un
+  ticker silencieux.
 - Thème : l'habillage suit les jetons du tableau de bord (`data-ob-theme`),
-  le canevas reste le support sombre de l'œuvre.
+  le canevas reste le support sombre de l'œuvre. Mouvement réduit respecté :
+  impulsions, scintillement et ondulations s'effacent, les couleurs restent.
 
 ## Nouveautés 0.3
 
@@ -44,11 +48,11 @@ lecture complète.
 - Ondulation à la sélection ; étiquettes sur fond sombre translucide.
 - Cadrage automatique au percentile 90 : la caméra se rapproche du noyau dense.
 
-![Carte neuronale de la mémoire OpenViking — 300 nœuds, 441 liens, légende par type et HUD « carte partielle »](screenshot.png)
+![Carte neuronale de la mémoire OpenViking — nœuds lumineux, légende par type et HUD (recherche, activité, avis d'état)](screenshot.png)
 
-*Capture réelle : la mémoire du bureau en 300 nœuds et 441 liens, avec la
-légende par type de nœud et le HUD (recherche, comptes, avis « carte
-partielle »).*
+*Capture réelle : la mémoire du bureau en carte neuronale, avec la légende
+par type de nœud, la recherche et le HUD d'état (activité en direct, carte
+partielle, structure seule, cache antérieur).*
 
 ## Ce que fait le plugin
 

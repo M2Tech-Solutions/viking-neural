@@ -94,6 +94,10 @@ export function createEngine(
   pal: Palette,
   opts: { motion: boolean } = { motion: true },
 ): Engine {
+  // « Réduire les animations » : les effets continus (impulsions,
+  // scintillement, ondulations, onde d'activité) s'effacent — les couleurs
+  // restent, seule la motion disparaît.
+  const motion = opts.motion !== false
   const ctx = canvas.getContext("2d")
   if (!ctx) throw new Error("canvas_2d_indisponible")
 
@@ -430,7 +434,8 @@ export function createEngine(
         const a = acc.get(c.name)
         if (!a) return
         const p = projectIntoCache(a.x / a.n, a.y / a.n, a.z / a.n)
-        const tint = pal[CLUSTER_TINTS[i % CLUSTER_TINTS.length]] ?? pal.cyan
+        const tintKey = CLUSTER_TINTS[i % CLUSTER_TINTS.length] ?? "cyan"
+        const tint = pal[tintKey] ?? pal.cyan
         const rad = Math.max(40, fitRadius * 1.15 * p.s)
         const g = ctx.createRadialGradient(cx + p.x, cy + p.y, 0, cx + p.x, cy + p.y, rad)
         g.addColorStop(0, rgba(tint, 0.055))
@@ -490,7 +495,7 @@ export function createEngine(
       for (const star of stars) {
         const p = projectIntoCache(star.x, star.y, star.z)
         if (p.depth < 50) continue
-        const tw = 0.35 + 0.3 * Math.sin(st.time / 900 + star.tw)
+        const tw = motion ? 0.35 + 0.3 * Math.sin(st.time / 900 + star.tw) : 0.5
         const a = tw * Math.min(1, p.s)
         const bi = Math.min(3, Math.max(0, Math.floor(a * 4)))
         buckets[bi]?.rect(cx + p.x, cy + p.y, 1, 1)
@@ -566,22 +571,25 @@ export function createEngine(
       }
     }
 
-    // Impulsions d'énergie voyageant le long des arêtes (cyan = synapse).
-    for (const pu of pulses) {
-      const xa = px[pu.ia]
-      const ya = py[pu.ia]
-      const xb = px[pu.ib]
-      const yb = py[pu.ib]
-      if (xa === undefined || ya === undefined || xb === undefined || yb === undefined) continue
-      const sAvg = ((ps[pu.ia] ?? 1) + (ps[pu.ib] ?? 1)) / 2
-      const tt = (st.time * 0.00025 * pu.speed + pu.phase / 1000) % 1
-      const x = cx + xa + (xb - xa) * tt
-      const y = cy + ya + (yb - ya) * tt
-      const col = pu.kind === "synapse" ? pal.synapse : pal.node
-      ctx.fillStyle = rgba(col, 0.5 * Math.min(1, sAvg))
-      ctx.beginPath()
-      ctx.arc(x, y, Math.max(0.8, 1.7 * sAvg), 0, Math.PI * 2)
-      ctx.fill()
+    // Impulsions d'énergie voyageant le long des arêtes (cyan = synapse) —
+    // omises en mouvement réduit (les liens restent dessinés, sans animation).
+    if (motion) {
+      for (const pu of pulses) {
+        const xa = px[pu.ia]
+        const ya = py[pu.ia]
+        const xb = px[pu.ib]
+        const yb = py[pu.ib]
+        if (xa === undefined || ya === undefined || xb === undefined || yb === undefined) continue
+        const sAvg = ((ps[pu.ia] ?? 1) + (ps[pu.ib] ?? 1)) / 2
+        const tt = (st.time * 0.00025 * pu.speed + pu.phase / 1000) % 1
+        const x = cx + xa + (xb - xa) * tt
+        const y = cy + ya + (yb - ya) * tt
+        const col = pu.kind === "synapse" ? pal.synapse : pal.node
+        ctx.fillStyle = rgba(col, 0.5 * Math.min(1, sAvg))
+        ctx.beginPath()
+        ctx.arc(x, y, Math.max(0.8, 1.7 * sAvg), 0, Math.PI * 2)
+        ctx.fill()
+      }
     }
 
     // Nœuds du plus lointain au plus proche (algorithme du peintre) — ordre
@@ -605,15 +613,16 @@ export function createEngine(
       const rr =
         ((n.type === "zone" ? 3.4 : n.type === "memory" ? 2.7 : n.kind === "dir" ? 2.4 : 2.1) *
           (0.6 + 1.15 * n.importance) *
-          (flashing ? 1 + (1 - actAge) * 0.5 : 1) *
+          (flashing && motion ? 1 + (1 - actAge) * 0.5 : 1) *
           dust) *
         Math.max(0.55, Math.min(2.2, s))
       // Pulsation de sélection : vive 1,6 s après le clic, puis statique.
       const selAge = st.time - selAt
-      const pulseEnv = st.sel && st.sel === lastSel ? Math.max(0, 1 - selAge / 1600) : 0
+      const pulseEnv = motion && st.sel && st.sel === lastSel ? Math.max(0, 1 - selAge / 1600) : 0
       const pulse = active ? 1 + Math.sin(st.time / 300) * 0.18 * pulseEnv : 1
       const ck = TYPE_COLOR[n.type] ?? "node"
-      const base = active ? pal.amber : (pal[ck] ?? pal.node)
+      // Mouvement réduit : le nœud touché passe à l'ambre sans onde ni gros.
+      const base = active || (flashing && !motion) ? pal.amber : (pal[ck] ?? pal.node)
       const dim =
         (n.kind === "dir" && !active && !flashing ? 0.72 : 1) * (n.type === "session" ? 0.55 : 1)
       const alpha = active
@@ -640,7 +649,7 @@ export function createEngine(
         ctx.arc(sx, sy, Math.max(1.2, rr + 4 * s), 0, Math.PI * 2)
         ctx.stroke()
       }
-      if (flashing) {
+      if (flashing && motion) {
         // Activité en direct : onde ambre qui se propage du nœud touché.
         ctx.strokeStyle = rgba(pal.amber, (1 - actAge) * 0.85)
         ctx.lineWidth = 1.5
@@ -658,7 +667,7 @@ export function createEngine(
       if (st.sel) selAt = st.time
       lastSel = st.sel
     }
-    if (selAt && st.sel) {
+    if (selAt && st.sel && motion) {
       const selIdx = indexOf.get(st.sel)
       if (selIdx !== undefined) {
         const tt = Math.min(1, (st.time - selAt) / 1200)

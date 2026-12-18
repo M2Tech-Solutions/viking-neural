@@ -49,7 +49,9 @@ describe("plugin smoke", () => {
     )
     for (const file of manifest.files ?? []) {
       const text = readFileSync(new URL(`./${file.source}`, import.meta.url), "utf8")
-      const specs = [...text.matchAll(/from\s+["'](\.[^"']+)["']/g)].map((m) => m[1])
+      const specs = [...text.matchAll(/from\s+["'](\.[^"']+)["']/g)]
+        .map((m) => m[1])
+        .filter((s): s is string => typeof s === "string")
       for (const spec of specs) {
         const base = new URL(`./${file.source}`, import.meta.url)
         const candidates = [new URL(spec, base).pathname, new URL(`${spec}.ts`, base).pathname]

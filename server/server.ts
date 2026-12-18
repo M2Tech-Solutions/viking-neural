@@ -8,13 +8,16 @@
 // OPENVIKING_API_KEY (never printed, never sent elsewhere). Reviewed local
 // installs import index.html from a snapshot; only dev previews hot-reload.
 
-import { chmod } from "node:fs/promises"
+import { chmod, rename } from "node:fs/promises"
 import {
   definePluginServer,
   servePlugin,
   type PluginRequestContext,
   type PluginRuntime,
 } from "@open-bot/plugin-server"
+
+/** Version du plugin — une seule source de vérité pour l'identité client MCP. */
+const PLUGIN_VERSION = "0.4.0"
 
 // ===== Réglages (module pur, testable hors ligne) ============================
 
@@ -396,7 +399,7 @@ const initSession = async (): Promise<void> => {
   await rpc("initialize", {
     protocolVersion: "2025-06-18",
     capabilities: {},
-    clientInfo: { name: "viking-neural", version: "0.4.0" },
+    clientInfo: { name: "viking-neural", version: PLUGIN_VERSION },
   })
   sessionReady = true
   try {
@@ -438,18 +441,23 @@ const resultText = (result: unknown): string => {
  * « list » paginé — noms seuls, voir walkList : activité et synapses y sont
  * dégradées faute de métadonnées (documenté dans CONFIG.md).
  */
-export async function fetchTree(uri: string, levelLimit: number, nodeLimit: number): Promise<TreeEntry[]> {
+export async function fetchTree(uri: string, levelLimit: number, nodeLimit: number, meta?: { degraded: boolean }): Promise<TreeEntry[]> {
   if (!vikingConfigured()) throw new Error("openviking_unconfigured")
   const depth = Math.max(1, Math.min(12, Math.round(levelLimit) || 1))
   const budget = Math.max(1, Math.round(nodeLimit) || 1)
   const treeJson = async (): Promise<TreeEntry[]> => {
     const result = await rpc("tools/call", {
       name: "tree",
-      arguments: { uri, level_limit: levelLimit, node_limit: nodeLimit },
+      arguments: { uri, level_limit: depth, node_limit: budget },
     })
     const arr: unknown = JSON.parse(resultText(result))
     if (!Array.isArray(arr)) throw new Error("tree_payload_textuel")
+    if (meta) meta.degraded = false
     return arr as TreeEntry[]
+  }
+  const degraded = async (): Promise<TreeEntry[]> => {
+    if (meta) meta.degraded = true
+    return await walkList(uri, depth, budget)
   }
   try {
     await ensureSession()
@@ -459,11 +467,16 @@ export async function fetchTree(uri: string, levelLimit: number, nodeLimit: numb
     if (msg === "session_expired") {
       // rpc() a déjà vidé la session expirée : re-négocier avant de relancer.
       await ensureSession()
-      return await treeJson()
+      try {
+        return await treeJson()
+      } catch {
+        // La relance a échoué aussi : même repli dégradé qu'un premier échec.
+        return await degraded()
+      }
     }
     // « tree » indisponible ou non JSON : structure par « list » paginé.
     // Une passerelle morte échoue ici aussi et se propage telle quelle.
-    return await walkList(uri, depth, budget)
+    return await degraded()
   }
 }
 
@@ -485,7 +498,7 @@ export const parseListText = (text: string): { entries: { name: string; isDir: b
     if (line.startsWith("(")) continue // « (no entries under …) » : répertoire vide
     const m = /^\[(dir|file)\]\s+(.+)$/.exec(line)
     if (m) {
-      const name = m[2].trim()
+      const name = (m[2] ?? "").trim()
       if (name && name !== "." && name !== "..") entries.push({ name, isDir: m[1] === "dir" })
     }
   }
@@ -562,26 +575,38 @@ export async function readMemory(uri: string, limit = 60000): Promise<string> {
 // ===== Carte : cache mémoire + fichier, ventilation par zone =================
 
 const TTL_MS = 10 * 60_000
+// Budget racine : la passerelle ne recurse pas sous « viking:// » (les zones
+// de premier niveau sont des magasins séparés) — on liste la racine (plafond
+// documenté : ~100 zones), puis un appel par zone avec la profondeur restante.
+const ROOT_ZONE_BUDGET = 100
 
-// La passerelle ne recurse pas sous la racine « viking:// » (les zones de
-// premier niveau sont des magasins séparés) : on liste la racine, puis un
-// appel par zone avec la profondeur restante. Une zone qui échoue ne prive
-// pas les autres — sa branche reste au niveau du dossier racine.
-const buildLive = async (opts: GraphOptions): Promise<Graph> => {
-  const roots = await fetchTree("viking://", 1, 100)
-  const per = Math.max(1, opts.depth - 1)
+/** Marche racine + zones partagée par la carte et le diff d'activité (les
+ * budgets restent identiques entre les deux chemins). `meta.degraded` passe à
+ * true dès qu'une zone (ou la racine) est tombée sur le repli « list ». */
+const fetchZones = async (depth: number, maxNodes: number, meta?: { degraded: boolean }): Promise<TreeEntry[]> => {
+  const roots = await fetchTree("viking://", 1, ROOT_ZONE_BUDGET, meta)
+  const per = Math.max(1, depth - 1)
   const branches = await Promise.all([
     Promise.resolve(roots),
     ...roots
       .map((r) => r.uri)
       .filter((u): u is string => typeof u === "string" && u.trim() !== "")
-      .map((uri) => fetchTree(uri, per, opts.maxNodes * 3).catch(() => [] as TreeEntry[])),
+      .map((uri) => fetchTree(uri, per, maxNodes * 3, meta).catch(() => [] as TreeEntry[])),
   ])
-  return buildGraph(branches.flat(), {
-    maxNodes: opts.maxNodes,
-    dirDepthCap: 6,
-    hideSessionsContent: !opts.showSessions,
-  })
+  return branches.flat()
+}
+
+const buildLive = async (opts: GraphOptions): Promise<{ graph: Graph; degraded: boolean }> => {
+  const meta = { degraded: false }
+  const entries = await fetchZones(opts.depth, opts.maxNodes, meta)
+  return {
+    graph: buildGraph(entries, {
+      maxNodes: opts.maxNodes,
+      dirDepthCap: 6,
+      hideSessionsContent: !opts.showSessions,
+    }),
+    degraded: meta.degraded,
+  }
 }
 
 // Cache mémoire (une lecture disque économisée par requête chaude) — l'entrée
@@ -606,12 +631,15 @@ const serveGraph = async (ctx: PluginRequestContext, refresh: boolean): Promise<
   }
   const { settings } = ctx.config.read<Record<string, unknown>>()
   try {
-    const graph = await buildLive(optionsOf(settings))
-    const payload = JSON.stringify({ ok: true, stale: false, graph })
+    const { graph, degraded } = await buildLive(optionsOf(settings))
+    const payload = JSON.stringify({ ok: true, stale: false, degraded, graph })
     try {
-      await Bun.write(cacheFile, payload)
-      // Le cache contient des extraits de mémoire : lisible par le propriétaire seul.
-      await chmod(cacheFile, 0o600)
+      // Écriture temporaire chmod 600 puis rename atomique : le fichier ne
+      // porte jamais les extraits avec des permissions par défaut.
+      const tmpFile = `${cacheFile}.tmp`
+      await Bun.write(tmpFile, payload)
+      await chmod(tmpFile, 0o600)
+      await rename(tmpFile, cacheFile)
       graphMemCache = { text: payload, at: Date.now() }
     } catch {
       // Cache non bloquant : la réponse part même si l'écriture échoue.
@@ -681,19 +709,14 @@ const activitySnapshot = (): Record<string, unknown> => ({
 const walkActivity = async (rt: PluginRuntime): Promise<void> => {
   if (activityWalking) return
   activityWalking = true
+  // Horodaté dès l'entrée : même une marche en échec est throttlée — une
+  // passerelle morte ne doit pas être sondée toutes les 5 s par le timer.
+  lastWalkAt = Date.now()
   try {
     const opts = optionsOf(rt.config.read<Record<string, unknown>>().settings)
-    const roots = await fetchTree("viking://", 1, 100)
-    const per = Math.max(1, opts.depth - 1)
-    const branches = await Promise.all([
-      Promise.resolve(roots),
-      ...roots
-        .map((r) => r.uri)
-        .filter((u): u is string => typeof u === "string" && u.trim() !== "")
-        .map((uri) => fetchTree(uri, per, opts.maxNodes * 3).catch(() => [] as TreeEntry[])),
-    ])
+    const entries = await fetchZones(opts.depth, opts.maxNodes)
     const events: ActivityEvent[] = []
-    for (const e of branches.flat()) {
+    for (const e of entries) {
       if (!e.uri || !e.modTime) continue
       const at = Date.parse(e.modTime)
       if (!Number.isFinite(at)) continue
@@ -702,7 +725,6 @@ const walkActivity = async (rt: PluginRuntime): Promise<void> => {
     }
     events.sort((a, b) => b.at - a.at)
     activityCache = { polledAt: Date.now(), events: events.slice(0, ACTIVITY_CACHE_LIMIT) }
-    lastWalkAt = Date.now()
     if (rt.hub.size("activity") > 0) rt.hub.broadcast("activity", activitySnapshot())
   } catch {
     // Passerelle injoignable : on vide le cache ; les clients gardent leur état.

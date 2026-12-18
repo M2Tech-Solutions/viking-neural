@@ -7,7 +7,7 @@
 import { createEngine, type Engine, type Palette } from "./net"
 import { normalize, type Graph, type GraphNode, type NodeType } from "./graph"
 
-type Payload = { ok: boolean; stale?: boolean; error?: string; graph?: Graph }
+type Payload = { ok: boolean; stale?: boolean; degraded?: boolean; error?: string; graph?: Graph }
 type MemoPayload = { ok: boolean; content?: string; error?: string }
 type ActivityMsg = {
   type?: string
@@ -34,6 +34,7 @@ const countEl = el("count")
 const statsEl = el("hud-stats")
 const staleEl = el("stale")
 const partialEl = el("partial")
+const degradedEl = el("degraded")
 const activityEl = el("activity")
 const activityLabel = el("activity-label")
 const activityCount = el("activity-count")
@@ -48,106 +49,109 @@ const titleDim = el("title-dim")
 const legendEl = el("legend")
 const inspectEl = el("inspect")
 
-const STR: Record<string, Record<Key, string>> = {
-  fr: {
-    title: "Réseau neuronal",
-    subtitle: "mémoire OpenViking",
-    load: "Interrogation de la mémoire…",
-    err: "Mémoire injoignable",
-    retry: "Réessayer",
-    empty: "Aucune mémoire indexée à la racine OpenViking.",
-    unconf: "OpenViking n'est pas configuré sur ce bureau.",
-    search: "Rechercher un nœud…",
-    nodes: "NŒUDS",
-    links: "LIENS",
-    matches: "résultat(s)",
-    dir: "Dossier",
-    file: "Fichier",
-    modified: "Modifié :",
-    linksOf: "Connexions",
-    none: "Aucune.",
-    refresh: "Rafraîchir",
-    help: "Visite guidée",
-    close: "Fermer le panneau",
-    inspect: "Inspection",
-    legendTree: "Arborescence",
-    legendSyn: "Lien sémantique",
-    stale: "cache antérieur — serveur injoignable",
-    partial: "carte partielle",
-    activityOn: "activité",
-    ariaCanvas: "Carte interactive tridimensionnelle de la mémoire OpenViking",
-    searchLabel: "Rechercher dans la mémoire",
-    docTitle: "Mémoire neuronale — OpenViking",
-    hint: "Glisser : pivoter · Molette : zoom · 0 : recadrer",
-    seeMore: "Voir plus",
-    seeLess: "Réduire",
-    memoErr: "Lecture impossible.",
-    memoEmpty: "(mémoire vide)",
-    memoTrunc: "— contenu tronqué (60 000 caractères max)",
-    memoOf: "Contenu",
-    importance: "Importance",
-    tZone: "Zones",
-    tDir: "Dossiers",
-    tMemory: "Mémoires",
-    tPreference: "Préférences",
-    tEntity: "Entités",
-    tSession: "Sessions",
-    tResource: "Ressources",
-    tSkill: "Habiletés",
-    tFile: "Fichiers",
-  },
-  en: {
-    title: "Neural network",
-    subtitle: "OpenViking memory",
-    load: "Querying memory…",
-    err: "Memory unreachable",
-    retry: "Retry",
-    empty: "No memory indexed at the OpenViking root.",
-    unconf: "OpenViking is not configured on this desktop.",
-    search: "Search a node…",
-    nodes: "NODES",
-    links: "LINKS",
-    matches: "match(es)",
-    dir: "Folder",
-    file: "File",
-    modified: "Modified:",
-    linksOf: "Connections",
-    none: "None.",
-    refresh: "Refresh",
-    help: "Guided tour",
-    close: "Close panel",
-    inspect: "Inspect",
-    legendTree: "Hierarchy",
-    legendSyn: "Semantic link",
-    stale: "stale cache — server unreachable",
-    partial: "partial map",
-    activityOn: "activity",
-    ariaCanvas: "Interactive 3D map of the OpenViking memory",
-    searchLabel: "Search the memory",
-    docTitle: "Neural memory — OpenViking",
-    hint: "Drag: orbit · Wheel: zoom · 0: reset",
-    seeMore: "Read more",
-    seeLess: "Collapse",
-    memoErr: "Could not read.",
-    memoEmpty: "(empty memory)",
-    memoTrunc: "— content truncated (60 000 character cap)",
-    memoOf: "Content",
-    importance: "Importance",
-    tZone: "Zones",
-    tDir: "Folders",
-    tMemory: "Memories",
-    tPreference: "Preferences",
-    tEntity: "Entities",
-    tSession: "Sessions",
-    tResource: "Resources",
-    tSkill: "Skills",
-    tFile: "Files",
-  },
+const FR = {
+  title: "Mémoire neuronale",
+  subtitle: "réseau OpenViking",
+  load: "Interrogation de la mémoire…",
+  err: "Mémoire injoignable",
+  retry: "Réessayer",
+  empty: "Aucune mémoire indexée à la racine OpenViking.",
+  unconf: "OpenViking n'est pas configuré sur ce bureau.",
+  search: "Rechercher un nœud…",
+  nodes: "NŒUDS",
+  links: "LIENS",
+  matches: "résultat(s)",
+  dir: "Dossier",
+  file: "Fichier",
+  modified: "Modifié :",
+  linksOf: "Connexions",
+  none: "Aucune.",
+  refresh: "Rafraîchir",
+  help: "Visite guidée",
+  close: "Fermer le panneau",
+  inspect: "Inspection",
+  legendTree: "Arborescence",
+  legendSyn: "Lien sémantique",
+  stale: "cache antérieur — serveur injoignable",
+  partial: "carte partielle",
+  degraded: "structure seule",
+  activityOn: "activité",
+  ariaCanvas: "Carte interactive tridimensionnelle de la mémoire OpenViking",
+  searchLabel: "Rechercher dans la mémoire",
+  docTitle: "Mémoire neuronale — OpenViking",
+  hint: "Glisser : pivoter · Molette ou pincement : zoom · 0 : recadrer",
+  seeMore: "Voir plus",
+  seeLess: "Réduire",
+  memoErr: "Lecture impossible.",
+  memoEmpty: "(mémoire vide)",
+  memoTrunc: "— contenu tronqué (60 000 caractères max)",
+  memoOf: "Contenu",
+  importance: "Importance",
+  tZone: "Zones",
+  tDir: "Dossiers",
+  tMemory: "Mémoires",
+  tPreference: "Préférences",
+  tEntity: "Entités",
+  tSession: "Sessions",
+  tResource: "Ressources",
+  tSkill: "Habiletés",
+  tFile: "Fichiers",
 }
-type Key = keyof (typeof STR)["fr"]
+type Key = keyof typeof FR
+
+const EN: Record<Key, string> = {
+  title: "Neural memory",
+  subtitle: "OpenViking network",
+  load: "Querying memory…",
+  err: "Memory unreachable",
+  retry: "Retry",
+  empty: "No memory indexed at the OpenViking root.",
+  unconf: "OpenViking is not configured on this desktop.",
+  search: "Search a node…",
+  nodes: "NODES",
+  links: "LINKS",
+  matches: "match(es)",
+  dir: "Folder",
+  file: "File",
+  modified: "Modified:",
+  linksOf: "Connections",
+  none: "None.",
+  refresh: "Refresh",
+  help: "Guided tour",
+  close: "Close panel",
+  inspect: "Inspect",
+  legendTree: "Hierarchy",
+  legendSyn: "Semantic link",
+  stale: "stale cache — server unreachable",
+  partial: "partial map",
+  degraded: "structure only",
+  activityOn: "activity",
+  ariaCanvas: "Interactive 3D map of the OpenViking memory",
+  searchLabel: "Search the memory",
+  docTitle: "Neural memory — OpenViking",
+  hint: "Drag: orbit · Wheel or pinch: zoom · 0: reset",
+  seeMore: "Read more",
+  seeLess: "Collapse",
+  memoErr: "Could not read.",
+  memoEmpty: "(empty memory)",
+  memoTrunc: "— content truncated (60 000 character cap)",
+  memoOf: "Content",
+  importance: "Importance",
+  tZone: "Zones",
+  tDir: "Folders",
+  tMemory: "Memories",
+  tPreference: "Preferences",
+  tEntity: "Entities",
+  tSession: "Sessions",
+  tResource: "Resources",
+  tSkill: "Skills",
+  tFile: "Files",
+}
+
+const STR: Record<string, Record<Key, string>> = { fr: FR, en: EN }
 const lang = (new URLSearchParams(location.search).get("lang") ?? "").toLowerCase().startsWith("en") ? "en" : "fr"
 document.documentElement.lang = lang
-const t = (k: Key): string => STR[lang][k] ?? STR.fr[k]
+const t = (k: Key): string => STR[lang]?.[k] ?? FR[k]
 
 const TYPE_KEYS: { type: NodeType; key: Key }[] = [
   { type: "zone", key: "tZone" },
@@ -205,6 +209,7 @@ hintEl.textContent = t("hint")
 panelClose.setAttribute("aria-label", t("close"))
 staleEl.textContent = t("stale")
 partialEl.textContent = t("partial")
+degradedEl.textContent = t("degraded")
 el("activity-on").textContent = t("activityOn")
 document.title = t("docTitle")
 canvas.setAttribute("aria-label", t("ariaCanvas"))
@@ -362,7 +367,11 @@ function select(id: string) {
 const clearSel = () => {
   if (sel) selChangedAt = performance.now()
   sel = null
-  panel.hidden = true
+  if (!panel.hidden) {
+    panel.hidden = true
+    // Restituer le focus au canevas (le panneau l'avait pris à l'ouverture).
+    canvas.focus({ preventScroll: true })
+  }
 }
 
 function applySearch(value: string) {
@@ -384,6 +393,9 @@ function applySearch(value: string) {
 // flash d'activité, interaction, sélection récente), ~30 i/s au repos — le
 // nuage settled ne change plus, inutile de payer deux fois le coût.
 const IDLE_INTERVAL_MS = 33
+// « Réduire les animations » : les flashs deviennent un changement de couleur
+// statique — pas besoin du rythme soutenu.
+const REDUCED = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches ?? false
 let lastFrame = 0
 let selChangedAt = 0
 let lastInteraction = 0
@@ -394,10 +406,12 @@ const frame = (now?: number) => {
   const time = now ?? performance.now()
   engine.tick(time)
   let flashActive = false
-  for (const at of activeNodes.values()) {
-    if (time - at < 3500) {
-      flashActive = true
-      break
+  if (!REDUCED) {
+    for (const at of activeNodes.values()) {
+      if (time - at < 3500) {
+        flashActive = true
+        break
+      }
     }
   }
   const busy =
@@ -417,6 +431,7 @@ const frame = (now?: number) => {
 const activeNodes = new Map<string, number>()
 const seenEvents = new Set<string>()
 let lastSeenEventAt = 0
+let firstActivityMsg = true
 let ws: WebSocket | null = null
 let wsAttempts = 0
 let wsTimer = 0
@@ -436,6 +451,12 @@ const handleActivity = (raw: unknown) => {
     return
   }
   if (msg.type !== "activity" || !Array.isArray(msg.events)) return
+  // Horodatage de référence = horloge du SERVEUR (premier message) : un
+  // client d'avance sur l'hôte ne supprime pas les flashs d'activité.
+  if (firstActivityMsg) {
+    firstActivityMsg = false
+    lastSeenEventAt = typeof msg.now === "number" ? msg.now : 0
+  }
   const latest = msg.events[0]
   if (latest) {
     const n = nodeIndex.get(latest.uri)
@@ -526,8 +547,8 @@ let moved = 0
 let pinchDist = 0
 
 const pinchSpan = (): number => {
-  const pts = [...pointers.values()]
-  return pts.length === 2 ? Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y) : 0
+  const [p1, p2] = [...pointers.values()]
+  return p1 && p2 ? Math.hypot(p1.x - p2.x, p1.y - p2.y) : 0
 }
 
 canvas.addEventListener("pointerdown", (e) => {
@@ -605,8 +626,9 @@ canvas.addEventListener("keydown", (e) => {
     ArrowUp: [0, -step],
     ArrowDown: [0, step],
   }
-  if (orbits[e.key]) {
-    engine.orbit(orbits[e.key][0], orbits[e.key][1])
+  const o = orbits[e.key]
+  if (o) {
+    engine.orbit(o[0], o[1])
     lastInteraction = performance.now()
     e.preventDefault()
   } else if (e.key === "+" || e.key === "=") {
@@ -651,7 +673,7 @@ if (typeof window.openbot?.tours?.offer === "function") {
   helpBtn.hidden = false
   helpBtn.addEventListener("click", () => {
     try {
-      void window.openbot?.tours?.offer("neural-tour")
+      void window.openbot?.tours?.offer?.("neural-tour")
     } catch {
       // pont indisponible : bouton sans effet, aucune erreur
     }
@@ -679,8 +701,10 @@ function initGraph(graph: Graph) {
   // Une recherche déjà saisie reste active après un rechargement.
   if (search.value.trim().length >= 2) applySearch(search.value)
   else countEl.textContent = ""
-  // Les écritures antérieures au chargement ne déclenchent pas de flash.
-  lastSeenEventAt = Date.now()
+  // Les écritures antérieures au chargement ne déclenchent pas de flash :
+  // l'horodatage de référence vient du premier message du serveur.
+  lastSeenEventAt = 0
+  firstActivityMsg = true
   wsConnect()
   cancelAnimationFrame(raf)
   raf = requestAnimationFrame(frame)
@@ -709,6 +733,8 @@ async function load(refresh: boolean) {
     if (!res.ok) throw new Error(String(res.status))
     const data = (await res.json()) as Payload
     staleEl.hidden = !data.stale
+    // Mode dégradé (passerelle sans métadonnées d'arbre) : badge dédié.
+    degradedEl.hidden = !data.degraded
     if (!data.ok || !data.graph) {
       showOverlay(data.error === "openviking_unconfigured" ? t("unconf") : t("err"), false, true)
       return

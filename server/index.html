@@ -40,9 +40,10 @@
       <footer id="hud-bottom">
         <span id="hint" class="hud-dim"></span>
         <span class="hud-right">
-          <span id="activity" hidden><i class="adot"></i><span id="activity-on">activité</span> : <span id="activity-label"></span> · <span id="activity-count" class="hud-dim"></span></span>
-          <span id="partial" hidden>carte partielle</span>
-          <span id="stale" hidden>cache antérieur</span>
+          <span id="activity" hidden role="status"><i class="adot"></i><span id="activity-on">activité</span> : <span id="activity-label"></span> · <span id="activity-count" class="hud-dim"></span></span>
+          <span id="degraded" hidden role="status">structure seule</span>
+          <span id="partial" hidden role="status">carte partielle</span>
+          <span id="stale" hidden role="status">cache antérieur</span>
           <button id="help" type="button" class="btn" data-ob-tour="tour.help" hidden>Visite guidée</button>
           <button id="refresh" type="button" class="btn" data-ob-tour="tour.refresh">Rafraîchir</button>
         </span>

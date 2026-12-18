@@ -59,17 +59,22 @@ forme capable d'une vue 3D interactive et d'activité en direct). Surfaces :
 
 - `server/server.ts` — entrée unique : réglages purs (`num`, `optionsOf`),
   copie contractuelle du constructeur de graphe (les installations figées
-  renomment les fichiers, aucun import relatif depuis l'entrée), client MCP
-  minimal (inchangé), cache graphe (mémoire + `graph.json` sous
-  `ctx.dataDir(true)`, chmod 600, TTL 10 min, service périmé marqué
-  `stale:true` en cas de passerelle morte), diff d'activité (cache mémoire,
-  marche plafonnée et throttlée), et `definePluginServer` :
+  renomment les fichiers, aucun import relatif depuis l'entrée — un test
+  d'égalité buildGraph serveur ≡ UI garde la synchronisation), client MCP
+  minimal (version partagée via `PLUGIN_VERSION`), ventilation racine+zones
+  partagée (`fetchZones`) par la carte et le diff d'activité, cache graphe
+  (mémoire + `graph.json` écrit en temporaire chmod 600 puis renommé
+  atomiquement sous `ctx.dataDir(true)`, TTL 10 min, service périmé marqué
+  `stale:true` en cas de passerelle morte, drapeau `degraded` quand le repli
+  « list » a servi), et `definePluginServer` :
   - `ui: { routes: ["/"], html: () => import("./index.html") }`.
   - `GET /api/graph[?refresh=1]` (owner par défaut) ; `GET /api/memory?uri=`
     (owner) — URI validée avant tout (400), état « non configuré » 200.
   - `ws /api/ws` (owner, trames ≤ 4096 o) : sujet hub `activity` ; à
     l'ouverture, instantané `{type:"activity",events,now}` puis marche
-    immédiate si le cache est périmé ; diffusion à chaque marche terminée.
+    immédiate si le cache est périmé ; diffusion à chaque marche terminée ;
+    horodatage `lastWalkAt` avancé même en échec (une passerelle morte n'est
+    pas sondée toutes les 5 s par le timer).
   - `onStart` : timer 5 s — ne marche que si des clients sont abonnés et
     ≥ 15 s depuis la dernière marche ; nettoyage via `rt.signal`.
   - `selfTest(t)` hermétique : réglages (défauts/bornage), graphe (fixture),
@@ -84,21 +89,31 @@ forme capable d'une vue 3D interactive et d'activité en direct). Surfaces :
   nébuleuses recalculées au plus toutes les 20 trames (statiques au repos),
   arêtes tracées par lots (paliers d'alpha × type), `isPhysicsActive()`,
   auto-rotation et pulsations dépendantes du temps, pulsation de sélection
-  éteinte après ~1,6 s. Physique inchangée (repos O(n²) sous 800 nœuds).
+  éteinte après ~1,6 s, et effets continus (impulsions, scintillement,
+  ondulations, onde d'activité) effacés en mouvement réduit — le nœud touché
+  passe alors à l'ambre sans animation. Physique inchangée (repos O(n²) sous
+  800 nœuds).
 - `server/graph.ts` + copie dans `server.ts` — inchangés (toute évolution
   future se répercute dans les deux copies, contrat de figeage).
 - `server/app.ts` — client : WebSocket dérivé de `document.baseURI` (URL
   relative), reconnexion à backoff exponentiel borné (1→30 s) + gigue,
-  fermé quand `document.hidden`, rouvert au retour ; gouverneur d'images
-  (60 i/s si physique active, caméra en mouvement, flash d'activité,
-  interaction ou sélection récente — sinon ~30 i/s) ; bouton « Visite
-  guidée » (`window.openbot?.tours?.offer("neural-tour")`, feature-check,
-  bouton masqué sans pont de visites) ; sondage HTTP supprimé.
+  fermé quand `document.hidden`, rouvert au retour ; horodatage d'activité
+  calé sur l'horloge du serveur (`now` du premier message — un client
+  d'avance ne supprime pas les flashs) ; gouverneur d'images (60 i/s si
+  physique active, caméra en mouvement, flash d'activité, interaction ou
+  sélection récente — sinon ~30 i/s) ; badge « structure seule » sur le
+  drapeau `degraded` de `/api/graph` ; restitution du focus au canevas à la
+  fermeture du panneau ; bouton « Visite guidée »
+  (`window.openbot?.tours?.offer?.("neural-tour")`, feature-check, bouton
+  masqué sans pont de visites) ; sondage HTTP supprimé.
 - `server/index.html` — attributs `data-ob-tour` sur canevas, recherche,
-  légende, rafraîchissement et bouton d'aide.
+  légende, rafraîchissement et bouton d'aide ; badges d'état avec
+  `role="status"` (activité, structure seule, carte partielle, cache
+  antérieur).
 - `server/styles.css` — variables inchangées + mappage
   `:root[data-ob-theme]` (suivi du thème du tableau de bord) ; pied de page
-  enveloppable sur mobile (aucun débordement horizontal).
+  enveloppant à toute largeur (aucun débordement horizontal) ; spinner
+  statique en mouvement réduit.
 - `tour.json` — visite bilingue en/fr, 5 étapes sur cibles réelles.
 - `tsconfig.json` (racine, HORS files[]) — strict, `noUncheckedIndexedAccess`,
   `paths` vers `/opt/open-bot/node_modules/@open-bot/plugin-server`,
@@ -116,8 +131,10 @@ forme capable d'une vue 3D interactive et d'activité en direct). Surfaces :
 
 - États : chargement (spin + « Interrogation de la mémoire… »), erreur
   (message + Réessayer), non configuré, carte vide, avis `stale` /
-  `carte partielle` ; aucun rechargement automatique, aucune boucle de
-  requêtes (reconnexion WS bornée, fermée hors vue).
+  `carte partielle` / `structure seule` (mode dégradé sans métadonnées,
+  annoncé par badge `role="status"`) ; aucun rechargement automatique,
+  aucune boucle de requêtes (reconnexion WS bornée, fermée hors vue) ;
+  pied de HUD enveloppant à toute largeur (pas seulement mobile).
 - Bureau / split-pane étroit / mobile 390×844 : HUD haut et bas enveloppent,
   recherche 55 % de largeur max, panneau plein-largeur bas sur mobile,
   `scrollWidth <= clientWidth` partout ; canevas tactile (orbite, pincement).
