@@ -2,7 +2,7 @@
   "$schema": "/home/agent/.config/opencode/skills/plugin/open-bot.plugin.schema.json",
   "id": "viking-neural",
   "name": "Viking Neural",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Visualise la mémoire OpenViking du bureau en carte interactive 3D lumineuse, style réseau neuronal, avec activité en direct.",
   "author": "open-bot agent",
   "repo": "M2Tech-Solutions/viking-neural",
@@ -55,7 +55,7 @@
     },
     {
       "key": "max_noeuds",
-      "label": "Nombre maximum de nœuds affichés (20-1500)",
+      "label": "Nombre maximum de nœuds affichés (20-3000)",
       "type": "number",
       "def": "400"
     },

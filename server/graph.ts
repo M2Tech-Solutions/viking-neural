@@ -133,7 +133,7 @@ export const classify = (parts: string[], isDir: boolean): NodeType => {
 }
 
 export function buildGraph(entries: TreeEntry[], opts: BuildOptions = {}): Graph {
-  const maxNodes = clamp(Math.round(opts.maxNodes ?? 300), 1, 2000)
+  const maxNodes = clamp(Math.round(opts.maxNodes ?? 300), 1, 3000)
   const synapseMin = opts.synapseMin ?? 0.22
   const perNodeCap = opts.perNodeCap ?? 3
   const synapseCap = opts.synapseCap ?? 400

@@ -26,7 +26,7 @@ actually apply (v0.3.0 read an outdated key and silently used the defaults).
 | key | type | default | what to ask the user |
 | --- | ---- | ------- | -------------------- |
 | profondeur | number | 5 | How many tree levels to explore (1-12). Raise it only if the map misses deep items. |
-| max_noeuds | number | 400 | Node cap on the canvas (20-1500). Lower it if the map feels crowded; raise it for large memories. |
+| max_noeuds | number | 400 | Node cap on the canvas (20-3000). Lower it if the map feels crowded; raise it for large memories. Above ~800 nodes the layout is placed directly (deterministic spherical shells) instead of simulated. |
 | sessions_contenu | bool | true | Show the contents of system « sessions » folders as dim gray dust. Turn off for a memory-only map. |
 
 ## Vault keys

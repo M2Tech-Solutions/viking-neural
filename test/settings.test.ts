@@ -30,5 +30,7 @@ describe("num / optionsOf", () => {
       maxNodes: 400,
       showSessions: false,
     })
+    // Plafond relevé à 3000 (v0.4.1).
+    expect(optionsOf({ max_noeuds: "9999" })).toEqual({ depth: 5, maxNodes: 3000, showSessions: true })
   })
 })

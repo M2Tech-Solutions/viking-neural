@@ -36,6 +36,12 @@ Demande du propriétaire (mémoire technique, style direct) :
     quand la physique dort.
 - Réglages : lecture via `ctx.config.read().settings` (clé `settings` du
   fichier `plugin-viking-neural.json`, écrit par le tableau de bord).
+- v0.4.1 (demande du propriétaire) : plafond `max_noeuds` relevé de 1500 à
+  3000 (les performances le permettent — physique déjà suspendue au-delà de
+  800 nœuds) ; placement initial rescensé en sphère complète (rayon
+  normalisé par la profondeur maximale, segments d'azimut couvrant 360°)
+  — l'ancien placement laissait des secteurs vides et l'ensemble
+  ressemblait à une demi-sphère.
 - Hors scope : aucun nouveau réglage, aucune publication marketplace dans ce
   mandat (installation locale seulement), pas de refonte visuelle, le
   canevas reste volontairement sombre dans les deux schémas (support de

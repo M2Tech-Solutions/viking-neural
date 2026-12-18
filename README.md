@@ -6,6 +6,13 @@ lumineux sur fond noir, impulsions d'énergie, étoiles en parallaxe,
 nébuleuses par zone, navigation orbitale et panneau d'inspection avec
 lecture complète.
 
+## Nouveautés 0.4.1
+
+- **Sphère complète** : le placement initial est normalisé (rayon borné par la
+  profondeur maximale, zones en segments d'azimut couvrant les 360°) — le
+  nuage forme une vraie sphère au lieu d'une demi-sphère.
+- **Plafond de nœuds relevé à 3000** : le gouverneur de performance le permet.
+
 ## Nouveautés 0.4
 
 - **Serveur migré sur le framework `@open-bot/plugin-server`** (auth

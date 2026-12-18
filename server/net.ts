@@ -104,21 +104,29 @@ export function createEngine(
   const clusterNames = graph.clusters.map((c) => c.name)
   const ids = new Set(graph.nodes.map((n) => n.id))
 
-  // Placement initial déterministe : coquilles SPHÉRIQUES par profondeur
-  // (direction uniforme sur la sphère, via cos φ uniforme), chaque zone
-  // occupant un secteur angulaire — nuage rond, zones distinctes.
+  // Placement initial déterministe : coquilles SPHÉRIQUES dont le rayon est
+  // NORMALISÉ par la profondeur maximale observée (nuage compact, peu importe
+  // la profondeur de l'arbre), direction uniforme sur la sphère, chaque zone
+  // occupant un SEGMENT D'AZIMUT proportionnel (parts d'orange couvrant les
+  // 360°) — le nuage forme une sphère complète, sans secteur vide (v0.4.0
+  // utilisait des cônes fixes de 0,9 rad : le reste de la sphère restait vide
+  // et l'ensemble ressemblait à une demi-sphère).
+  let maxDepth = 1
+  for (const n of graph.nodes) if (n.depth > maxDepth) maxDepth = n.depth
+  const C = Math.max(1, clusterNames.length)
   const nodes: EngineNode[] = graph.nodes.map((n) => {
     const h = hash32(n.id)
     const ci = Math.max(0, clusterNames.indexOf(n.cluster))
-    const base = (ci / Math.max(1, clusterNames.length)) * Math.PI * 2
-    const sector = base + (((h >>> 7) % 720) - 360) / 360 * 0.9
+    const base = (ci / C) * Math.PI * 2
+    const slice = ((Math.PI * 2) / C) * 0.92
+    const sector = base + (((h >>> 7) % 1000) / 1000 - 0.5) * slice
     const th = sector
     const cph = (((h >>> 11) % 2000) / 1000) - 1
     const sph = Math.sqrt(Math.max(0, 1 - cph * cph))
-    const ring = 70 + n.depth * 80 + ((h >>> 13) % 60)
+    const ring = 90 + (n.depth / maxDepth) * 380 + ((h >>> 13) % 60)
     const hx = Math.cos(th) * sph * ring
     const hz = Math.sin(th) * sph * ring
-    const hy = cph * ring * 0.9
+    const hy = cph * ring * 0.95
     return {
       ...n,
       x: hx + (h % 40) - 20,

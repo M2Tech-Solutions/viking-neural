@@ -17,7 +17,7 @@ import {
 } from "@open-bot/plugin-server"
 
 /** Version du plugin — une seule source de vérité pour l'identité client MCP. */
-const PLUGIN_VERSION = "0.4.0"
+const PLUGIN_VERSION = "0.4.1"
 
 // ===== Réglages (module pur, testable hors ligne) ============================
 
@@ -36,7 +36,7 @@ export const optionsOf = (settings: Record<string, unknown> | undefined): GraphO
   const rawSessions = s.sessions_contenu
   return {
     depth: num(s.profondeur, 5, 1, 12),
-    maxNodes: num(s.max_noeuds, 400, 20, 1500),
+    maxNodes: num(s.max_noeuds, 400, 20, 3000),
     showSessions: rawSessions === undefined ? true : rawSessions === true || rawSessions === "true",
   }
 }
@@ -175,7 +175,7 @@ export const classify = (parts: string[], isDir: boolean): NodeType => {
 }
 
 export function buildGraph(entries: TreeEntry[], opts: BuildOptions = {}): Graph {
-  const maxNodes = clamp(Math.round(opts.maxNodes ?? 300), 1, 2000)
+  const maxNodes = clamp(Math.round(opts.maxNodes ?? 300), 1, 3000)
   const synapseMin = opts.synapseMin ?? 0.22
   const perNodeCap = opts.perNodeCap ?? 3
   const synapseCap = opts.synapseCap ?? 400
