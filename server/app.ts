@@ -587,7 +587,7 @@ document.addEventListener("visibilitychange", () => {
     wsDisconnect()
     cancelAnimationFrame(raf)
   } else {
-    wsConnect()
+    if (view.activity) wsConnect()
     cancelAnimationFrame(raf)
     raf = requestAnimationFrame(frame)
   }
@@ -830,7 +830,9 @@ function initGraph(graph: Graph) {
   // l'horodatage de référence vient du premier message du serveur.
   lastSeenEventAt = 0
   firstActivityMsg = true
-  wsConnect()
+  // Le filtre « Activité en direct » décide : un rafraîchissement ne doit
+  // pas reconnecter le socket quand l'utilisateur l'a coupé.
+  if (view.activity) wsConnect()
   cancelAnimationFrame(raf)
   raf = requestAnimationFrame(frame)
 }
