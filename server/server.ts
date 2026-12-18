@@ -8,7 +8,7 @@
 // OPENVIKING_API_KEY (never printed, never sent elsewhere). Reviewed local
 // installs import index.html from a snapshot; only dev previews hot-reload.
 
-import { chmod, rename } from "node:fs/promises"
+import { rename } from "node:fs/promises"
 import {
   definePluginServer,
   servePlugin,
@@ -17,7 +17,7 @@ import {
 } from "@open-bot/plugin-server"
 
 /** Version du plugin — une seule source de vérité pour l'identité client MCP. */
-const PLUGIN_VERSION = "0.4.3"
+export const PLUGIN_VERSION = "0.4.3"
 
 // ===== Réglages (module pur, testable hors ligne) ============================
 
@@ -634,11 +634,11 @@ const serveGraph = async (ctx: PluginRequestContext, refresh: boolean): Promise<
     const { graph, degraded } = await buildLive(optionsOf(settings))
     const payload = JSON.stringify({ ok: true, stale: false, degraded, graph })
     try {
-      // Écriture temporaire chmod 600 puis rename atomique : le fichier ne
-      // porte jamais les extraits avec des permissions par défaut.
+      // Écriture temporaire créée directement 0o600 (mode d'ouverture) puis
+      // rename atomique : le fichier ne porte JAMAIS les extraits avec des
+      // permissions par défaut, pas même pendant l'écriture.
       const tmpFile = `${cacheFile}.tmp`
-      await Bun.write(tmpFile, payload)
-      await chmod(tmpFile, 0o600)
+      await Bun.write(tmpFile, payload, { mode: 0o600 })
       await rename(tmpFile, cacheFile)
       graphMemCache = { text: payload, at: Date.now() }
     } catch {
@@ -762,8 +762,10 @@ export const app = definePluginServer({
         rt.hub.add("activity", ws)
         // Instantané immédiat depuis le cache existant (peut être vide).
         ws.send(JSON.stringify(activitySnapshot()))
-        // Premier client : rafraîchir tout de suite (intervalle court).
-        maybeWalk(rt, 10_000)
+        // Premier client : marche immédiate si le cache est vide ou périmé
+        // (après une marche en échec, sans ce contournement, l'instantané
+        // resterait vide jusqu'à 10-15 s).
+        maybeWalk(rt, activityCache === null ? 0 : 10_000)
       },
     },
   },

@@ -28,8 +28,21 @@ describe("buildGraph", () => {
   test("copie contractuelle : buildGraph serveur ≡ buildGraph UI (garde-fou de dérive)", () => {
     // server.ts embarque une copie contractuelle de graph.ts (installations
     // figées) : une future modification d'une seule copie doit casser ce test.
+    // Deux fixtures : nominal + branches sessions/dirDepthCap/troncature.
+    const deep = [
+      E("viking://user", { dir: true }),
+      E("viking://user/memories", { dir: true }),
+      E("viking://user/sessions", { dir: true }),
+      E("viking://user/sessions/oc-1/messages.jsonl"),
+      E("viking://user/memories/a/a/a.md", { abs: "profond", size: 5000 }),
+      E("viking://user/memories/grosse.md", { abs: "mémoire volumineuse", size: 90000 }),
+      E("viking://resources/gamma.md", { abs: "bateaux et voiles du fleuve" }),
+    ]
     expect(buildGraph(tree, { maxNodes: 60, synapseMin: 0.25 })).toEqual(
       buildUiGraph(tree, { maxNodes: 60, synapseMin: 0.25 }),
+    )
+    expect(buildGraph(deep, { maxNodes: 30, dirDepthCap: 2, hideSessionsContent: true })).toEqual(
+      buildUiGraph(deep, { maxNodes: 30, dirDepthCap: 2, hideSessionsContent: true }),
     )
   })
 

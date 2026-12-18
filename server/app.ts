@@ -537,6 +537,7 @@ document.addEventListener("visibilitychange", () => {
     cancelAnimationFrame(raf)
   } else {
     wsConnect()
+    cancelAnimationFrame(raf)
     raf = requestAnimationFrame(frame)
   }
 })

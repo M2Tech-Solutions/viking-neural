@@ -1,4 +1,4 @@
-# DIRECTIVE — viking-neural v0.4.0
+# DIRECTIVE — viking-neural v0.4.3
 
 ## 1. Goal & User Story
 
@@ -48,6 +48,14 @@ Demande du propriétaire (mémoire technique, style direct) :
   paroi lointaine reste pâle (lecture « demi-lune ») ; contraste de
   profondeur atténué (plancher de taille 0,75, alpha 0,62+0,38s, liens
   plancher 0,55) et caméra reculée (fit ×2,4).
+- v0.4.3 (le signalement persiste — vérification multi-angles exigée) : la
+  répartition radiale passe en DENSITÉ VOLUMÉTRIQUE UNIFORME (rayon ∝
+  ∛u borné par la coquille de profondeur) — même épaissie, une coquille
+  garde une densité de bord (projection ∝ épaisseur traversée) qui se lit
+  encore croissant ; une boule pleine se projette en cœur lumineux à
+  contour régulier. La vérification visuelle multi-angles (4 quarts de
+  rotation + métrique d'uniformité azimutale) fait partie du plan de
+  vérification de cette révision.
 - Hors scope : aucun nouveau réglage, aucune publication marketplace dans ce
   mandat (installation locale seulement), pas de refonte visuelle, le
   canevas reste volontairement sombre dans les deux schémas (support de
@@ -64,7 +72,8 @@ forme capable d'une vue 3D interactive et d'activité en direct). Surfaces :
   `first-open`) — exigé, pas de retrait d'opt-out.
 - `dashboard.tourTargets` : `tour.map`, `tour.search`, `tour.legend`,
   `tour.refresh`, `tour.help`.
-- `configs[]` inchangés (profondeur, max_noeuds, sessions_contenu).
+- `configs[]` : mêmes trois clés (profondeur, max_noeuds, sessions_contenu) ;
+  le plafond de `max_noeuds` passe de 1500 à 3000 (v0.4.1, libellé à jour).
 - Aucune permission, aucun coffre, aucun cron, aucun outil, aucun hook.
 
 ## 4. Architecture, Navigation Map & File Plan
@@ -105,8 +114,10 @@ forme capable d'une vue 3D interactive et d'activité en direct). Surfaces :
   ondulations, onde d'activité) effacés en mouvement réduit — le nœud touché
   passe alors à l'ambre sans animation. Physique inchangée (repos O(n²) sous
   800 nœuds).
-- `server/graph.ts` + copie dans `server.ts` — inchangés (toute évolution
-  future se répercute dans les deux copies, contrat de figeage).
+- `server/graph.ts` + copie dans `server.ts` — logique inchangée depuis
+  v0.3.0 SAUF le clamp `maxNodes` porté à 3000 dans les DEUX copies (v0.4.1)
+  (toute évolution future se répercute dans les deux copies, contrat de
+  figeage, garde-fou d'égalité dans test/graph.test.ts).
 - `server/app.ts` — client : WebSocket dérivé de `document.baseURI` (URL
   relative), reconnexion à backoff exponentiel borné (1→30 s) + gigue,
   fermé quand `document.hidden`, rouvert au retour ; horodatage d'activité

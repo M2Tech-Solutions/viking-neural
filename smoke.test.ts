@@ -3,7 +3,7 @@
 import { describe, expect, test } from "bun:test"
 import { readFileSync } from "node:fs"
 import { createPluginTestHarness, verifyPluginServer } from "@open-bot/plugin-server"
-import { app } from "./server/server.ts"
+import { app, PLUGIN_VERSION } from "./server/server.ts"
 
 const manifest = JSON.parse(
   readFileSync(new URL("./open-bot.plugin.json", import.meta.url), "utf8"),
@@ -22,6 +22,10 @@ describe("plugin smoke", () => {
   test("manifest is well-formed", () => {
     expect(manifest.id).toBeString()
     expect(manifest.version).toBeString()
+  })
+
+  test("PLUGIN_VERSION stays in sync with the manifest", () => {
+    expect(PLUGIN_VERSION).toBe(manifest.version as string)
   })
 
   test("every declared files[] source exists on disk", () => {

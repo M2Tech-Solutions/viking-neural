@@ -282,6 +282,7 @@ export function createEngine(
     canvas.width = Math.max(1, Math.round(canvas.clientWidth * dpr))
     canvas.height = Math.max(1, Math.round(canvas.clientHeight * dpr))
     vignette = null
+    nebulaCache = []
   }
 
   // Au-delà de 800 nœuds, la physique est figée (le placement initial reste lisible).
