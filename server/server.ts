@@ -17,7 +17,7 @@ import {
 } from "@open-bot/plugin-server"
 
 /** Version du plugin — une seule source de vérité pour l'identité client MCP. */
-const PLUGIN_VERSION = "0.4.1"
+const PLUGIN_VERSION = "0.4.2"
 
 // ===== Réglages (module pur, testable hors ligne) ============================
 

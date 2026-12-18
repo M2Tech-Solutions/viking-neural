@@ -6,6 +6,14 @@ lumineux sur fond noir, impulsions d'énergie, étoiles en parallaxe,
 nébuleuses par zone, navigation orbitale et panneau d'inspection avec
 lecture complète.
 
+## Nouveautés 0.4.2
+
+- **Sphère pleine** : les coquilles de profondeur sont épaissies (0,7r–1,3r)
+  pour remplir le volume — un arbre dont les profondeurs se concentrent ne
+  produit plus une coquille creuse qui se lit comme une demi-sphère ; le
+  contraste de profondeur des nœuds et des liens est atténué et la caméra
+  recule d'un cran.
+
 ## Nouveautés 0.4.1
 
 - **Sphère complète** : le placement initial est normalisé (rayon borné par la

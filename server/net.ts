@@ -105,12 +105,11 @@ export function createEngine(
   const ids = new Set(graph.nodes.map((n) => n.id))
 
   // Placement initial déterministe : coquilles SPHÉRIQUES dont le rayon est
-  // NORMALISÉ par la profondeur maximale observée (nuage compact, peu importe
-  // la profondeur de l'arbre), direction uniforme sur la sphère, chaque zone
-  // occupant un SEGMENT D'AZIMUT proportionnel (parts d'orange couvrant les
-  // 360°) — le nuage forme une sphère complète, sans secteur vide (v0.4.0
-  // utilisait des cônes fixes de 0,9 rad : le reste de la sphère restait vide
-  // et l'ensemble ressemblait à une demi-sphère).
+  // NORMALISÉ par la profondeur maximale observée puis ÉPAISI (0,7r–1,3r) —
+  // un arbre dont les profondeurs se concentrent sur une valeur produit sinon
+  // une coquille CREUSE, qui se lit comme une demi-sphère (la paroi proche
+  // sature, la paroi lointaine reste pâle). Chaque zone occupe un segment
+  // d'azimut proportionnel (parts d'orange couvrant les 360°).
   let maxDepth = 1
   for (const n of graph.nodes) if (n.depth > maxDepth) maxDepth = n.depth
   const C = Math.max(1, clusterNames.length)
@@ -123,7 +122,8 @@ export function createEngine(
     const th = sector
     const cph = (((h >>> 11) % 2000) / 1000) - 1
     const sph = Math.sqrt(Math.max(0, 1 - cph * cph))
-    const ring = 90 + (n.depth / maxDepth) * 380 + ((h >>> 13) % 60)
+    const shell = 90 + (n.depth / maxDepth) * 380
+    const ring = shell * (0.7 + 0.6 * (((h >>> 17) % 1000) / 1000))
     const hx = Math.cos(th) * sph * ring
     const hz = Math.sin(th) * sph * ring
     const hy = cph * ring * 0.95
@@ -261,7 +261,7 @@ export function createEngine(
     fitRadius = Math.max(220, p90 * 1.15)
   }
   recomputeBounds()
-  cam.dist = Math.min(DIST_MAX, Math.max(DIST_MIN, fitRadius * 2.1))
+  cam.dist = Math.min(DIST_MAX, Math.max(DIST_MIN, fitRadius * 2.4))
 
   let camTarget: { yaw: number; pitch: number; dist: number } | null = null
   let auto = opts.motion
@@ -557,7 +557,7 @@ export function createEngine(
         const active = focusId === idA || focusId === idB || actHit
         const searched = q ? q.has(idA) || q.has(idB) : true
         const avgS = (paS + pbS) / 2
-        const depthA = Math.max(0.3, Math.min(1.15, avgS))
+        const depthA = Math.max(0.55, Math.min(1.15, avgS))
         let alpha: number
         if (e.kind === "tree") {
           alpha = (actHit ? 0.5 : active ? 0.5 : q ? (searched ? 0.26 : 0.03) : 0.1) * depthA
@@ -627,7 +627,7 @@ export function createEngine(
           (0.6 + 1.15 * n.importance) *
           (flashing && motion ? 1 + (1 - actAge) * 0.5 : 1) *
           dust) *
-        Math.max(0.55, Math.min(2.2, s))
+        Math.max(0.75, Math.min(2.2, s))
       // Pulsation de sélection : vive 1,6 s après le clic, puis statique.
       const selAge = st.time - selAt
       const pulseEnv = motion && st.sel && st.sel === lastSel ? Math.max(0, 1 - selAge / 1600) : 0
@@ -637,13 +637,15 @@ export function createEngine(
       const base = active || (flashing && !motion) ? pal.amber : (pal[ck] ?? pal.node)
       const dim =
         (n.kind === "dir" && !active && !flashing ? 0.72 : 1) * (n.type === "session" ? 0.55 : 1)
+      // Profondeur atténuée : la moitié lointaine reste lisible (une courbe
+      // trop raide lit la sphère comme une demi-lune).
       const alpha = active
         ? 1
         : q
           ? inSearch
             ? 0.95
             : 0.06
-          : Math.min(dim, 0.5 + 0.55 * s)
+          : Math.min(dim, 0.62 + 0.38 * Math.min(1.2, s))
       // Lueur : sprite pré-rendu (zéro shadowBlur).
       const glow = spriteOf(ck)
       const d = rr * pulse * 6
@@ -748,7 +750,7 @@ export function createEngine(
     camTarget = {
       yaw: CAM_DEFAULT.yaw,
       pitch: CAM_DEFAULT.pitch,
-      dist: Math.min(DIST_MAX, Math.max(DIST_MIN, fitRadius * 2.1)),
+      dist: Math.min(DIST_MAX, Math.max(DIST_MIN, fitRadius * 2.4)),
     }
   }
 

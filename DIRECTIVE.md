@@ -42,6 +42,12 @@ Demande du propriétaire (mémoire technique, style direct) :
   normalisé par la profondeur maximale, segments d'azimut couvrant 360°)
   — l'ancien placement laissait des secteurs vides et l'ensemble
   ressemblait à une demi-sphère.
+- v0.4.2 (suite du même signalement) : la coquille de profondeur est ÉPAISIE
+  (0,7r–1,3r) pour remplir le volume — les profondeurs concentrées d'un vrai
+  arbre donnaient une coquille creuse dont la paroi proche sature et la
+  paroi lointaine reste pâle (lecture « demi-lune ») ; contraste de
+  profondeur atténué (plancher de taille 0,75, alpha 0,62+0,38s, liens
+  plancher 0,55) et caméra reculée (fit ×2,4).
 - Hors scope : aucun nouveau réglage, aucune publication marketplace dans ce
   mandat (installation locale seulement), pas de refonte visuelle, le
   canevas reste volontairement sombre dans les deux schémas (support de
