@@ -122,8 +122,12 @@ export function createEngine(
     const th = sector
     const cph = (((h >>> 11) % 2000) / 1000) - 1
     const sph = Math.sqrt(Math.max(0, 1 - cph * cph))
+    // Rayon VOLUMÉTRIQUE : répartition en racine cubique (densité uniforme
+    // dans la boule) bornée par la coquille de profondeur — une boule pleine
+    // se projette avec un cœur lumineux et un contour régulier ; toute
+    // concentration vers la paroi (coquille) se lit comme un croissant.
     const shell = 90 + (n.depth / maxDepth) * 380
-    const ring = shell * (0.7 + 0.6 * (((h >>> 17) % 1000) / 1000))
+    const ring = shell * (0.15 + 0.85 * Math.cbrt((((h >>> 17) % 1000) / 1000)))
     const hx = Math.cos(th) * sph * ring
     const hz = Math.sin(th) * sph * ring
     const hy = cph * ring * 0.95
