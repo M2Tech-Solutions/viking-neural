@@ -365,16 +365,18 @@ body {
 .linkbtn:hover {
   border-color: var(--accent);
 }
-/* Sur le canevas toujours sombre (overlay, pied de page), le texte des
-   boutons suit la palette du canevas, pas le thème clair. */
+/* Sur le canevas toujours sombre (overlay, pied de page, HUD gauche), le
+   texte des boutons suit la palette du canevas, pas le thème clair. */
 #overlay .btn,
-#hud-bottom .btn {
+#hud-bottom .btn,
+#hud-left .btn {
   color: rgb(var(--net-node));
   border-color: rgb(var(--net-node) / 0.35);
   background: rgb(var(--net-canvas) / 0.4);
 }
 #overlay .btn:hover,
-#hud-bottom .btn:hover {
+#hud-bottom .btn:hover,
+#hud-left .btn:hover {
   border-color: rgb(var(--net-synapse));
 }
 .btn:focus-visible,
