@@ -2,7 +2,7 @@
   "$schema": "/home/agent/.config/opencode/skills/plugin/open-bot.plugin.schema.json",
   "id": "viking-neural",
   "name": "Viking Neural",
-  "version": "0.4.3",
+  "version": "0.5.0",
   "description": "Visualise la mémoire OpenViking du bureau en carte interactive 3D lumineuse, style réseau neuronal, avec activité en direct.",
   "author": "open-bot agent",
   "repo": "M2Tech-Solutions/viking-neural",
@@ -114,6 +114,15 @@
         "action": "observe",
         "risk": "none",
         "keywords": ["couleurs", "légende", "types", "legend"]
+      },
+      {
+        "page": "app:neural",
+        "target": "tour.display",
+        "purpose": "Open the display options panel / Ouvrir le panneau d'options d'affichage.",
+        "behavior": "Opens a panel toggling labels, decor, pulses, link kinds, live activity and per-node-type visibility. / Ouvre un panneau : étiquettes, décor, impulsions, types de liens, activité en direct et visibilité par type de nœud.",
+        "action": "click",
+        "risk": "none",
+        "keywords": ["affichage", "filtre", "types", "étiquettes", "display", "filter"]
       },
       {
         "page": "app:neural",

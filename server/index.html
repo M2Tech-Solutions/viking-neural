@@ -21,6 +21,19 @@
         <input id="search" type="search" placeholder="Rechercher…" autocomplete="off" spellcheck="false" data-ob-tour="tour.search" />
         <div id="count" class="hud-dim" role="status"></div>
         <div id="legend" data-ob-tour="tour.legend"></div>
+        <button id="display" type="button" class="btn" aria-expanded="false" aria-controls="display-panel" data-ob-tour="tour.display">Affichage</button>
+        <aside id="display-panel" hidden aria-label="Affichage">
+          <div class="dp-group">
+            <label class="sw"><input id="sw-labels" type="checkbox" checked /><span>Étiquettes</span></label>
+            <label class="sw"><input id="sw-decor" type="checkbox" checked /><span>Décor</span></label>
+            <label class="sw"><input id="sw-pulses" type="checkbox" checked /><span>Impulsions</span></label>
+            <label class="sw"><input id="sw-tree" type="checkbox" checked /><span>Arborescence</span></label>
+            <label class="sw"><input id="sw-syn" type="checkbox" checked /><span>Liens sémantiques</span></label>
+            <label class="sw"><input id="sw-activity" type="checkbox" checked /><span>Activité en direct</span></label>
+          </div>
+          <div class="dp-sub" id="dp-types">Types de nœuds</div>
+          <div id="type-chips"></div>
+        </aside>
       </div>
 
       <aside id="panel" hidden tabindex="-1">

@@ -6,6 +6,14 @@ lumineux sur fond noir, impulsions d'énergie, étoiles en parallaxe,
 nébuleuses par zone, navigation orbitale et panneau d'inspection avec
 lecture complète.
 
+## Nouveautés 0.5
+
+- **Panneau « Affichage »** dans le HUD : afficher/masquer les étiquettes, le
+  décor (étoiles, nébuleuses), les impulsions, l'arborescence, les liens
+  sémantiques et l'activité en direct — et ne garder que certains **types de
+  nœuds** (9 puces colorées). Les liens, la recherche, le clic et les
+  connexions respectent les filtres.
+
 ## Nouveautés 0.4.2
 
 - **Sphère pleine** : les coquilles de profondeur sont épaissies (0,7r–1,3r)

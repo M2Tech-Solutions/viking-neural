@@ -40,6 +40,9 @@ const activityLabel = el("activity-label")
 const activityCount = el("activity-count")
 const refreshBtn = el<HTMLButtonElement>("refresh")
 const helpBtn = el<HTMLButtonElement>("help")
+const displayBtn = el<HTMLButtonElement>("display")
+const displayPanel = el("display-panel")
+const typeChips = el("type-chips")
 const panel = el("panel")
 const panelBody = el("panel-body")
 const panelClose = el<HTMLButtonElement>("panel-close")
@@ -68,6 +71,16 @@ const FR = {
   none: "Aucune.",
   refresh: "Rafraîchir",
   help: "Visite guidée",
+  display: "Affichage",
+  displayBtn: "Options d'affichage",
+  displayPanel: "Options d'affichage",
+  labels: "Étiquettes",
+  decor: "Décor (étoiles, nébuleuses)",
+  pulses: "Impulsions",
+  tree: "Arborescence",
+  syn: "Liens sémantiques",
+  activity: "Activité en direct",
+  typesTitle: "Types de nœuds",
   close: "Fermer le panneau",
   inspect: "Inspection",
   legendTree: "Arborescence",
@@ -118,6 +131,16 @@ const EN: Record<Key, string> = {
   none: "None.",
   refresh: "Refresh",
   help: "Guided tour",
+  display: "Display",
+  displayBtn: "Display options",
+  displayPanel: "Display options",
+  labels: "Labels",
+  decor: "Decor (stars, nebulas)",
+  pulses: "Pulses",
+  tree: "Hierarchy",
+  syn: "Semantic links",
+  activity: "Live activity",
+  typesTitle: "Node types",
   close: "Close panel",
   inspect: "Inspect",
   legendTree: "Hierarchy",
@@ -205,6 +228,16 @@ search.placeholder = t("search")
 retryBtn.textContent = t("retry")
 refreshBtn.textContent = t("refresh")
 helpBtn.textContent = t("help")
+displayBtn.textContent = t("display")
+displayBtn.setAttribute("aria-label", t("displayBtn"))
+displayPanel.setAttribute("aria-label", t("displayPanel"))
+el("dp-types").textContent = t("typesTitle")
+for (const id of ["sw-labels", "sw-decor", "sw-pulses", "sw-tree", "sw-syn", "sw-activity"]) {
+  const cb = el<HTMLInputElement>(id)
+  const span = cb.nextElementSibling as HTMLElement | null
+  const key = (id.replace("sw-", "") as Key)
+  if (span) span.textContent = t(key)
+}
 hintEl.textContent = t("hint")
 panelClose.setAttribute("aria-label", t("close"))
 staleEl.textContent = t("stale")
@@ -263,6 +296,9 @@ function linkedOf(id: string): GraphNode[] {
     if (!other || seen.has(other)) continue
     const n = nodeIndex.get(other)
     if (!n) continue
+    // Les connexions vers des types masqués ne sont pas listées : cliquer
+    // une connexion invisible serait perturbant.
+    if (!typeOn.has(n.type)) continue
     seen.add(other)
     out.push({ n, syn: e.kind === "synapse" })
   }
@@ -358,6 +394,8 @@ function renderPanel(node: GraphNode) {
 function select(id: string) {
   const n = nodeIndex.get(id)
   if (!n || !engine) return
+  // Un nœud masqué par le panneau d'affichage n'est pas sélectionnable.
+  if (!typeOn.has(n.type)) return
   sel = id
   selChangedAt = performance.now()
   renderPanel(n)
@@ -384,6 +422,9 @@ function applySearch(value: string) {
   }
   matches = new Set()
   for (const n of engine.nodes) {
+    // Les nœuds masqués par le panneau d'affichage sont exclus de la
+    // recherche : le compteur et les allumages ne portent que le visible.
+    if (!typeOn.has(n.type)) continue
     if (normalize(`${n.label} ${n.code} ${n.snippet}`).includes(q)) matches.add(n.id)
   }
   countEl.textContent = `${matches.size} ${t("matches")}`
@@ -393,6 +434,9 @@ function applySearch(value: string) {
 // flash d'activité, interaction, sélection récente), ~30 i/s au repos — le
 // nuage settled ne change plus, inutile de payer deux fois le coût.
 const IDLE_INTERVAL_MS = 33
+// Activité vide partagée quand le filtre « Activité en direct » est coupé
+// (aucune allocation par trame).
+const EMPTY_ACTIVITY: Map<string, number> = new Map()
 // « Réduire les animations » : les flashs deviennent un changement de couleur
 // statique — pas besoin du rythme soutenu.
 const REDUCED = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches ?? false
@@ -406,7 +450,7 @@ const frame = (now?: number) => {
   const time = now ?? performance.now()
   engine.tick(time)
   let flashActive = false
-  if (!REDUCED) {
+  if (!REDUCED && view.activity) {
     for (const at of activeNodes.values()) {
       if (time - at < 3500) {
         flashActive = true
@@ -421,7 +465,14 @@ const frame = (now?: number) => {
     time - lastInteraction < 400
   if (!busy && time - lastFrame < IDLE_INTERVAL_MS) return
   lastFrame = time
-  engine.draw({ hover, sel, matches, time, activity: activeNodes })
+  engine.draw({
+    hover,
+    sel,
+    matches,
+    time,
+    activity: view.activity ? activeNodes : EMPTY_ACTIVITY,
+    view: { labels: view.labels, decor: view.decor, pulses: view.pulses, tree: view.tree, syn: view.syn, types: typeOn },
+  })
 }
 
 // Activité en direct : WebSocket poussé par le serveur (plus de sondage HTTP
@@ -659,6 +710,11 @@ document.addEventListener("keydown", (e) => {
     clearSel()
     search.value = ""
     applySearch("")
+    // Le panneau d'affichage se ferme avec le reste (Échap = tout replier).
+    if (!displayPanel.hidden) {
+      displayPanel.hidden = true
+      displayBtn.setAttribute("aria-expanded", "false")
+    }
   }
 })
 
@@ -682,6 +738,74 @@ if (typeof window.openbot?.tours?.offer === "function") {
 } else {
   helpBtn.hidden = true
 }
+
+// Panneau « Affichage » : filtres du rendu partagés par référence avec le
+// moteur (le Set de types est lu à chaque trame).
+const view: { labels: boolean; decor: boolean; pulses: boolean; tree: boolean; syn: boolean; activity: boolean } = {
+  labels: true,
+  decor: true,
+  pulses: true,
+  tree: true,
+  syn: true,
+  activity: true,
+}
+const typeOn = new Set<NodeType>(TYPE_KEYS.map((t) => t.type))
+
+const buildTypeChips = () => {
+  typeChips.replaceChildren()
+  for (const { type, key } of TYPE_KEYS) {
+    const lab = document.createElement("label")
+    lab.className = "chip-sw"
+    const cb = document.createElement("input")
+    cb.type = "checkbox"
+    cb.checked = true
+    const dot = document.createElement("i")
+    dot.className = `dot dot-${type}`
+    const sp = document.createElement("span")
+    sp.textContent = t(key)
+    lab.append(cb, dot, sp)
+    cb.addEventListener("change", () => {
+      if (cb.checked) typeOn.add(type)
+      else {
+        typeOn.delete(type)
+        // La sélection d'un type devenu masqué se ferme.
+        if (sel && nodeIndex.get(sel)?.type === type) clearSel()
+      }
+    })
+    typeChips.append(lab)
+  }
+}
+buildTypeChips()
+
+const bindSwitch = (id: string, key: "labels" | "decor" | "pulses" | "tree" | "syn" | "activity") => {
+  const cb = el<HTMLInputElement>(id)
+  cb.addEventListener("change", () => {
+    view[key] = cb.checked
+    if (key === "activity") {
+      if (!view.activity) {
+        // Couper l'activité : socket fermé (plus de marches passerelle) et
+        // flashs effacés.
+        wsDisconnect()
+        for (const id of [...activeNodes.keys()]) activeNodes.delete(id)
+        activityEl.hidden = true
+      } else {
+        wsConnect()
+      }
+    }
+  })
+}
+bindSwitch("sw-labels", "labels")
+bindSwitch("sw-decor", "decor")
+bindSwitch("sw-pulses", "pulses")
+bindSwitch("sw-tree", "tree")
+bindSwitch("sw-syn", "syn")
+bindSwitch("sw-activity", "activity")
+
+displayBtn.addEventListener("click", () => {
+  const open = displayPanel.hidden
+  displayPanel.hidden = !open
+  displayBtn.setAttribute("aria-expanded", String(open))
+})
 
 function initGraph(graph: Graph) {
   const reduce = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches ?? false

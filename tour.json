@@ -40,6 +40,18 @@
       "advance": "next"
     },
     {
+      "id": "display",
+      "page": "app:neural",
+      "target": "tour.display",
+      "title": { "en": "Show only what you want", "fr": "N'afficher que ce que vous voulez" },
+      "description": {
+        "en": "Open the display panel: toggle labels, decor, pulses, link kinds and live activity, or keep only some node types on the map.",
+        "fr": "Ouvre le panneau d'affichage : étiquettes, décor, impulsions, types de liens, activité en direct, ou ne garder que certains types de nœuds sur la carte."
+      },
+      "highlight": "circle",
+      "advance": "next"
+    },
+    {
       "id": "refresh",
       "page": "app:neural",
       "target": "tour.refresh",

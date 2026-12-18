@@ -1,4 +1,4 @@
-# DIRECTIVE — viking-neural v0.4.3
+# DIRECTIVE — viking-neural v0.5.0
 
 ## 1. Goal & User Story
 
@@ -48,6 +48,16 @@ Demande du propriétaire (mémoire technique, style direct) :
   paroi lointaine reste pâle (lecture « demi-lune ») ; contraste de
   profondeur atténué (plancher de taille 0,75, alpha 0,62+0,38s, liens
   plancher 0,55) et caméra reculée (fit ×2,4).
+- v0.5.0 (nouvelle demande du propriétaire) : **panneau « Affichage »** dans
+  le HUD gauche — interrupteurs : étiquettes (aucune étiquette quand coupé,
+  même pour le nœud actif — l'inspection donne le détail), décor (étoiles +
+  nébuleuses), impulsions, arborescence, liens sémantiques, activité en
+  direct (socket fermé + flashs effacés quand coupé) ; et 9 puces de types
+  de nœuds (zones → fichiers) filtrant nœuds, liens, ramassage de clic,
+  survol, recherche et liste de connexions du panneau d'inspection. La
+  sélection d'un type devenu masqué se ferme. Visite guidée : étape
+  supplémentaire `tour.display` (cible = bouton), cible ajoutée aux
+  `tourTargets`. Panneau replié par défaut, Échap le referme, focus visible.
 - v0.4.3 (le signalement persiste — vérification multi-angles exigée) : la
   répartition radiale passe en DENSITÉ VOLUMÉTRIQUE UNIFORME (rayon ∝
   ∛u borné par la coquille de profondeur) — même épaissie, une coquille

@@ -52,6 +52,23 @@ const TYPE_COLOR: Record<string, keyof Palette> = {
   file: "node",
 }
 
+/** Filtres d'affichage pilotés par le panneau « Affichage » de app.ts.
+ * Tout est optionnel : absent = tout affiché (comportement par défaut). */
+export type ViewFilter = {
+  /** Étiquettes des nœuds dans le visuel. */
+  labels: boolean
+  /** Décor : étoiles et nébuleuses. */
+  decor: boolean
+  /** Impulsions d'énergie sur les liens. */
+  pulses: boolean
+  /** Liens d'arborescence. */
+  tree: boolean
+  /** Liens sémantiques (synapses). */
+  syn: boolean
+  /** Types de nœuds visibles. */
+  types: Set<string>
+}
+
 export type DrawState = {
   hover: string | null
   sel: string | null
@@ -60,6 +77,8 @@ export type DrawState = {
   time: number
   /** Nœuds touchés par l'activité en direct : id → instant d'activation (ms). */
   activity: Map<string, number>
+  /** Filtres d'affichage (absent = tout afficher). */
+  view?: ViewFilter
 }
 
 export type Engine = {
@@ -169,6 +188,9 @@ export function createEngine(
   const ps = new Float32Array(N)
   const pd = new Float32Array(N)
   const view = { x: 0, y: 0 }
+  // Filtres d'affichage de la dernière trame dessinée (le ramassage de clic
+  // et le survol les relisent entre les trames).
+  let curView: ViewFilter | undefined
 
   // Champ d'étoiles en parallaxe : sphère lointaine, scintillement déterministe.
   const stars = Array.from({ length: 140 }, (_, i) => {
@@ -483,6 +505,9 @@ export function createEngine(
   }
 
   const draw = (st: DrawState) => {
+    const v = st.view
+    const okType = (n: GraphNode | undefined): boolean => !!n && (!v || v.types.has(n.type))
+    curView = v
     const w = canvas.width
     const h = canvas.height
     const cx = w / (2 * dpr)
@@ -505,9 +530,9 @@ export function createEngine(
     // s'additionnent (composite « lighter ») — les chevauchements brillent.
     ctx.globalCompositeOperation = "lighter"
 
-    // Étoiles en parallaxe : un lot de rectangles par palier de scintillement
-    // (4 remplissages au lieu de 140 changements de fillStyle).
-    {
+    // Étoiles en parallaxe (décor désactivable) : un lot de rectangles par
+    // palier de scintillement (4 remplissages au lieu de 140 changements).
+    if (!v || v.decor) {
       const buckets: Path2D[] = [new Path2D(), new Path2D(), new Path2D(), new Path2D()]
       for (const star of stars) {
         const p = projectIntoCache(star.x, star.y, star.z)
@@ -523,14 +548,16 @@ export function createEngine(
       })
     }
 
-    // Nébuleuses : halo très subtil autour des centres des grosses zones
-    // (dégradés recréés au plus toutes les 20 trames, figés au repos).
-    if (!nebulaCache.length || (!settled && frameCount % 20 === 0)) {
-      buildNebulas(cx, cy)
-    }
-    for (const neb of nebulaCache) {
-      ctx.fillStyle = neb.grad
-      ctx.fillRect(neb.x, neb.y, neb.rad, neb.rad)
+    // Nébuleuses (décor désactivable) : halo très subtil autour des centres
+    // des grosses zones (dégradés recréés au plus toutes les 20 trames).
+    if (!v || v.decor) {
+      if (!nebulaCache.length || (!settled && frameCount % 20 === 0)) {
+        buildNebulas(cx, cy)
+      }
+      for (const neb of nebulaCache) {
+        ctx.fillStyle = neb.grad
+        ctx.fillRect(neb.x, neb.y, neb.rad, neb.rad)
+      }
     }
 
     // Projection de tous les nœuds dans les tableaux typés.
@@ -549,6 +576,14 @@ export function createEngine(
       const buckets = new Map<string, Path2D>()
       const ACT_MS = 3500
       for (const e of edgeIdx) {
+        // Filtres d'affichage : types de liens et nœuds masqués.
+        if (v) {
+          if (e.kind === "tree" && !v.tree) continue
+          if (e.kind === "synapse" && !v.syn) continue
+        }
+        const na = nodes[e.ia]
+        const nb = nodes[e.ib]
+        if (!okType(na) || !okType(nb)) continue
         const paS = ps[e.ia]
         const pbS = ps[e.ib]
         if (paS === undefined || pbS === undefined) continue
@@ -589,8 +624,8 @@ export function createEngine(
     }
 
     // Impulsions d'énergie voyageant le long des arêtes (cyan = synapse) —
-    // omises en mouvement réduit (les liens restent dessinés, sans animation).
-    if (motion) {
+    // omises en mouvement réduit ou quand les impulsions sont désactivées.
+    if (motion && (!v || v.pulses)) {
       for (const pu of pulses) {
         const xa = px[pu.ia]
         const ya = py[pu.ia]
@@ -615,7 +650,7 @@ export function createEngine(
     order.sort((a, b) => (pd[b] ?? 0) - (pd[a] ?? 0))
     for (const i of order) {
       const n = nodes[i]
-      if (!n) continue
+      if (!n || !okType(n)) continue
       const sx = cx + (px[i] ?? 0)
       const sy = cy + (py[i] ?? 0)
       const s = ps[i] ?? 1
@@ -701,11 +736,15 @@ export function createEngine(
     ctx.font = "10px system-ui, sans-serif"
     for (let i = 0; i < nodes.length; i++) {
       const n = nodes[i]
-      if (!n) continue
+      if (!n || !okType(n)) continue
       const s = ps[i] ?? 1
       const active = focusId === n.id
       const inSearch = q ? q.has(n.id) : true
-      const showLabel = active || (q !== null && inSearch) || (!q && n.importance >= 0.55 && s > 0.45)
+      // Étiquettes désactivables : quand le filtre les coupe, aucune ne
+      // s'affiche (même pour le nœud actif — l'inspection donne le détail).
+      const showLabel =
+        (!v || v.labels) &&
+        (active || (q !== null && inSearch) || (!q && n.importance >= 0.55 && s > 0.45))
       if (!showLabel) continue
       const text = `${n.code}  ${n.label}`
       const wText = ctx.measureText(text).width
@@ -724,6 +763,8 @@ export function createEngine(
     for (let i = 0; i < nodes.length; i++) {
       const n = nodes[i]
       if (!n) continue
+      // Nœuds masqués par le panneau d'affichage : jamais ramassés.
+      if (curView && !curView.types.has(n.type)) continue
       // px/py sont relatifs au centre de la vue : repasser en CSS absolu.
       const d = Math.hypot(view.x + (px[i] ?? 0) - pxc, view.y + (py[i] ?? 0) - pyc)
       const reach = Math.max(10, 8 * (ps[i] ?? 1))
