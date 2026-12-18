@@ -1,13 +1,27 @@
 // Code navigateur : chargement des données, HUD, interactions 3D (orbite,
-// zoom, pincement), panneau d'inspection avec lecture complète, et boucle de
-// rendu. Chemins de fetch relatifs uniquement (« api/graph », jamais
-// « /api/... ») — le tableau de bord proxifie la page sous /api/pages/<id>/.
+// zoom, pincement), panneau d'inspection avec lecture complète, activité en
+// direct par WebSocket, gouverneur d'images et boucle de rendu. Chemins de
+// fetch relatifs uniquement (« api/graph », jamais « /api/... ») — le
+// tableau de bord proxifie la page sous /api/pages/<id>/.
 
 import { createEngine, type Engine, type Palette } from "./net"
 import { normalize, type Graph, type GraphNode, type NodeType } from "./graph"
 
 type Payload = { ok: boolean; stale?: boolean; error?: string; graph?: Graph }
 type MemoPayload = { ok: boolean; content?: string; error?: string }
+type ActivityMsg = {
+  type?: string
+  events?: { uri: string; label: string; at: number }[]
+  now?: number
+}
+
+// Pont de visites guidées du tableau de bord (feature-check obligatoire).
+type OpenBotTours = { offer?: (id: string) => unknown }
+declare global {
+  interface Window {
+    openbot?: { tours?: OpenBotTours }
+  }
+}
 
 const el = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T
 const canvas = el<HTMLCanvasElement>("net")
@@ -24,6 +38,7 @@ const activityEl = el("activity")
 const activityLabel = el("activity-label")
 const activityCount = el("activity-count")
 const refreshBtn = el<HTMLButtonElement>("refresh")
+const helpBtn = el<HTMLButtonElement>("help")
 const panel = el("panel")
 const panelBody = el("panel-body")
 const panelClose = el<HTMLButtonElement>("panel-close")
@@ -52,6 +67,7 @@ const STR: Record<string, Record<Key, string>> = {
     linksOf: "Connexions",
     none: "Aucune.",
     refresh: "Rafraîchir",
+    help: "Visite guidée",
     close: "Fermer le panneau",
     inspect: "Inspection",
     legendTree: "Arborescence",
@@ -98,6 +114,7 @@ const STR: Record<string, Record<Key, string>> = {
     linksOf: "Connections",
     none: "None.",
     refresh: "Refresh",
+    help: "Guided tour",
     close: "Close panel",
     inspect: "Inspect",
     legendTree: "Hierarchy",
@@ -183,6 +200,7 @@ inspectEl.textContent = t("inspect")
 search.placeholder = t("search")
 retryBtn.textContent = t("retry")
 refreshBtn.textContent = t("refresh")
+helpBtn.textContent = t("help")
 hintEl.textContent = t("hint")
 panelClose.setAttribute("aria-label", t("close"))
 staleEl.textContent = t("stale")
@@ -256,6 +274,7 @@ async function loadMemo(id: string, btn: HTMLButtonElement, box: HTMLDivElement)
   btn.disabled = true
   try {
     const res = await fetch(`api/memory?uri=${encodeURIComponent(id)}`)
+    if (!res.ok) throw new Error(String(res.status))
     const data = (await res.json()) as MemoPayload & { truncated?: boolean }
     if (!data.ok) throw new Error(data.error ?? "?")
     box.textContent = (data.content || t("memoEmpty")) + (data.truncated ? `\n\n${t("memoTrunc")}` : "")
@@ -335,11 +354,13 @@ function select(id: string) {
   const n = nodeIndex.get(id)
   if (!n || !engine) return
   sel = id
+  selChangedAt = performance.now()
   renderPanel(n)
   engine.focus(id)
 }
 
 const clearSel = () => {
+  if (sel) selChangedAt = performance.now()
   sel = null
   panel.hidden = true
 }
@@ -359,55 +380,144 @@ function applySearch(value: string) {
   countEl.textContent = `${matches.size} ${t("matches")}`
 }
 
-const frame = () => {
-  if (!engine) return
-  engine.tick()
-  engine.draw({ hover, sel, matches, time: performance.now(), activity: activeNodes })
+// Gouverneur d'images : 60 i/s quand quelque chose bouge (physique, caméra,
+// flash d'activité, interaction, sélection récente), ~30 i/s au repos — le
+// nuage settled ne change plus, inutile de payer deux fois le coût.
+const IDLE_INTERVAL_MS = 33
+let lastFrame = 0
+let selChangedAt = 0
+let lastInteraction = 0
+
+const frame = (now?: number) => {
   raf = requestAnimationFrame(frame)
+  if (!engine) return
+  const time = now ?? performance.now()
+  engine.tick(time)
+  let flashActive = false
+  for (const at of activeNodes.values()) {
+    if (time - at < 3500) {
+      flashActive = true
+      break
+    }
+  }
+  const busy =
+    engine.isPhysicsActive() ||
+    flashActive ||
+    time - selChangedAt < 1800 ||
+    time - lastInteraction < 400
+  if (!busy && time - lastFrame < IDLE_INTERVAL_MS) return
+  lastFrame = time
+  engine.draw({ hover, sel, matches, time, activity: activeNodes })
 }
 
-// Activité en direct : sondage du diff des écritures (4 s), flash ambre sur
-// les nœuds touchés, ticker dans le pied de page. Pause quand l'onglet masque.
+// Activité en direct : WebSocket poussé par le serveur (plus de sondage HTTP
+// — v0.3.0 martelait la passerelle d'une marche complète toutes les ~4 s).
+// Reconnexion à backoff exponentiel borné + gigue ; socket fermé quand
+// l'onglet est masqué, rouvert au retour.
 const activeNodes = new Map<string, number>()
-let lastPoll = 0
-let activityTimer = 0
-async function pollActivity() {
-  if (!engine || document.hidden) return
-  try {
-    const res = await fetch(`api/activity?since=${lastPoll}`)
-    if (!res.ok) return
-    const data = (await res.json()) as {
-      ok: boolean
-      events: { uri: string; label: string; at: number }[]
-      now: number
-    }
-    if (!data.ok) return
-    lastPoll = data.now
-    if (!data.events.length) {
-      for (const [id, at] of activeNodes) {
-        if (performance.now() - at > 4000) activeNodes.delete(id)
-      }
-      if (!activeNodes.size) activityEl.hidden = true
-      return
-    }
-    const latest = data.events[0]
-    const n = nodeIndex.get(latest.uri)
-    activityLabel.textContent = n ? n.label : latest.label
-    activityCount.textContent = String(data.events.length)
-    activityEl.hidden = false
-    for (const ev of data.events) {
-      if (nodeIndex.has(ev.uri)) activeNodes.set(ev.uri, performance.now())
-    }
-    for (const [id, at] of activeNodes) {
-      if (performance.now() - at > 4000) activeNodes.delete(id)
-    }
-  } catch {
-    // Sondage silencieux : pas de flash si la passerelle respire mal.
+const seenEvents = new Set<string>()
+let lastSeenEventAt = 0
+let ws: WebSocket | null = null
+let wsAttempts = 0
+let wsTimer = 0
+
+const pruneActivity = (now: number) => {
+  for (const [id, at] of activeNodes) {
+    if (now - at > 4000) activeNodes.delete(id)
   }
 }
+
+const handleActivity = (raw: unknown) => {
+  if (typeof raw !== "string") return
+  let msg: ActivityMsg
+  try {
+    msg = JSON.parse(raw) as ActivityMsg
+  } catch {
+    return
+  }
+  if (msg.type !== "activity" || !Array.isArray(msg.events)) return
+  const latest = msg.events[0]
+  if (latest) {
+    const n = nodeIndex.get(latest.uri)
+    activityLabel.textContent = n ? n.label : latest.label
+    activityCount.textContent = String(msg.events.length)
+    activityEl.hidden = false
+  }
+  const now = performance.now()
+  for (const ev of msg.events) {
+    const key = `${ev.uri}@${ev.at}`
+    if (ev.at <= lastSeenEventAt || seenEvents.has(key)) continue
+    seenEvents.add(key)
+    if (nodeIndex.has(ev.uri)) activeNodes.set(ev.uri, now)
+  }
+  if (seenEvents.size > 2000) {
+    seenEvents.clear()
+    for (const ev of msg.events) seenEvents.add(`${ev.uri}@${ev.at}`)
+  }
+  pruneActivity(now)
+}
+
+const scheduleReconnect = () => {
+  if (wsTimer || document.hidden) return
+  wsAttempts++
+  const base = Math.min(30_000, 1000 * 2 ** Math.min(wsAttempts - 1, 5))
+  const delay = base * (0.8 + 0.4 * Math.random()) // gigue bornée
+  wsTimer = window.setTimeout(() => {
+    wsTimer = 0
+    wsConnect()
+  }, delay)
+}
+
+function wsConnect() {
+  if (ws || document.hidden) return
+  const url = new URL("api/ws", document.baseURI)
+  url.protocol = url.protocol === "https:" ? "wss:" : "ws:"
+  let sock: WebSocket
+  try {
+    sock = new WebSocket(url)
+  } catch {
+    scheduleReconnect()
+    return
+  }
+  ws = sock
+  sock.onopen = () => {
+    wsAttempts = 0
+  }
+  sock.onmessage = (ev) => handleActivity(ev.data)
+  sock.onerror = () => {
+    // onclose suit ; aucune action ici (pas de boucle serrée).
+  }
+  sock.onclose = () => {
+    if (ws === sock) ws = null
+    scheduleReconnect()
+  }
+}
+
+const wsDisconnect = () => {
+  if (wsTimer) {
+    window.clearTimeout(wsTimer)
+    wsTimer = 0
+  }
+  const sock = ws
+  ws = null
+  if (sock) {
+    sock.onclose = null
+    try {
+      sock.close()
+    } catch {
+      // déjà fermé
+    }
+  }
+}
+
 document.addEventListener("visibilitychange", () => {
-  cancelAnimationFrame(raf)
-  if (!document.hidden && engine) raf = requestAnimationFrame(frame)
+  if (document.hidden) {
+    wsDisconnect()
+    cancelAnimationFrame(raf)
+  } else {
+    wsConnect()
+    raf = requestAnimationFrame(frame)
+  }
 })
 
 // Orbite au glisser, zoom molette, pincement à deux pointeurs (bidirectionnel).
@@ -424,6 +534,7 @@ canvas.addEventListener("pointerdown", (e) => {
   canvas.setPointerCapture(e.pointerId)
   pointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
   moved = 0
+  lastInteraction = performance.now()
   if (pointers.size === 2) pinchDist = pinchSpan()
 })
 canvas.addEventListener("pointermove", (e) => {
@@ -436,6 +547,7 @@ canvas.addEventListener("pointermove", (e) => {
       const now = pinchSpan()
       if (pinchDist > 4 && now > 4) {
         engine?.zoomBy(Math.max(0.88, Math.min(1.14, pinchDist / now)))
+        lastInteraction = performance.now()
       }
       pinchDist = now
       moved += 8
@@ -445,6 +557,7 @@ canvas.addEventListener("pointermove", (e) => {
     const dy = e.clientY - prev.y
     moved += Math.abs(dx) + Math.abs(dy)
     engine?.orbit(dx, dy)
+    lastInteraction = performance.now()
     return
   }
   if (engine) {
@@ -478,6 +591,7 @@ canvas.addEventListener(
     e.preventDefault()
     // Molette vers le haut (deltaY négatif) = rapprocher.
     engine.zoomBy(Math.exp(e.deltaY * 0.0012))
+    lastInteraction = performance.now()
   },
   { passive: false },
 )
@@ -493,15 +607,19 @@ canvas.addEventListener("keydown", (e) => {
   }
   if (orbits[e.key]) {
     engine.orbit(orbits[e.key][0], orbits[e.key][1])
+    lastInteraction = performance.now()
     e.preventDefault()
   } else if (e.key === "+" || e.key === "=") {
     engine.zoomBy(1.2)
+    lastInteraction = performance.now()
     e.preventDefault()
   } else if (e.key === "-") {
     engine.zoomBy(1 / 1.2)
+    lastInteraction = performance.now()
     e.preventDefault()
   } else if (e.key === "0" || e.key === "r" || e.key === "R") {
     engine.resetCam()
+    lastInteraction = performance.now()
     e.preventDefault()
   }
 })
@@ -528,6 +646,20 @@ retryBtn.addEventListener("click", () => void load(true))
 panelClose.addEventListener("click", clearSel)
 window.addEventListener("resize", () => engine?.resize())
 
+// Visite guidée : bouton de relecture, feature-check (masqué sans pont).
+if (typeof window.openbot?.tours?.offer === "function") {
+  helpBtn.hidden = false
+  helpBtn.addEventListener("click", () => {
+    try {
+      void window.openbot?.tours?.offer("neural-tour")
+    } catch {
+      // pont indisponible : bouton sans effet, aucune erreur
+    }
+  })
+} else {
+  helpBtn.hidden = true
+}
+
 function initGraph(graph: Graph) {
   const reduce = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches ?? false
   engine = createEngine(canvas, graph, PAL, { motion: !reduce })
@@ -547,9 +679,9 @@ function initGraph(graph: Graph) {
   // Une recherche déjà saisie reste active après un rechargement.
   if (search.value.trim().length >= 2) applySearch(search.value)
   else countEl.textContent = ""
-  lastPoll = Date.now()
-  window.clearInterval(activityTimer)
-  activityTimer = window.setInterval(() => void pollActivity(), 4000)
+  // Les écritures antérieures au chargement ne déclenchent pas de flash.
+  lastSeenEventAt = Date.now()
+  wsConnect()
   cancelAnimationFrame(raf)
   raf = requestAnimationFrame(frame)
 }

@@ -2,12 +2,13 @@
   "$schema": "/home/agent/.config/opencode/skills/plugin/open-bot.plugin.schema.json",
   "id": "viking-neural",
   "name": "Viking Neural",
-  "version": "0.3.0",
-  "description": "Visualise la mémoire OpenViking du bureau en carte interactive lumineuse, style réseau neuronal.",
+  "version": "0.4.0",
+  "description": "Visualise la mémoire OpenViking du bureau en carte interactive 3D lumineuse, style réseau neuronal, avec activité en direct.",
   "author": "open-bot agent",
   "repo": "M2Tech-Solutions/viking-neural",
   "category": "utilities",
   "tags": ["openviking", "memoire", "visualisation", "canvas"],
+  "compatibility": { "minApiVersion": "1.1.0" },
   "files": [
     {
       "name": "server.ts",
@@ -37,6 +38,11 @@
     {
       "name": "styles.css",
       "source": "server/styles.css",
+      "exec": false
+    },
+    {
+      "name": "tour.json",
+      "source": "tour.json",
       "exec": false
     }
   ],
@@ -71,6 +77,61 @@
         "title": "Mémoire neuronale",
         "icon": "hub",
         "kind": "app"
+      }
+    ],
+    "tours": [
+      {
+        "id": "neural-tour",
+        "title": "Guided tour · Visite guidée",
+        "source": "tour.json",
+        "trigger": "first-open"
+      }
+    ],
+    "tourTargets": [
+      {
+        "page": "app:neural",
+        "target": "tour.map",
+        "purpose": "Explore the memory map in 3D / Explorer la carte en 3D.",
+        "behavior": "Drag orbits the camera, wheel or pinch zooms, double-click or 0 reframes. / Glisser pivote la caméra, molette ou pincement zoome, double-clic ou 0 recadre.",
+        "action": "observe",
+        "risk": "none",
+        "keywords": ["carte", "3d", "orbite", "zoom", "map"]
+      },
+      {
+        "page": "app:neural",
+        "target": "tour.search",
+        "purpose": "Filter nodes by a word / Filtrer les nœuds par un mot.",
+        "behavior": "Typing highlights matching nodes and dims the rest; Enter selects the first match. / La saisie allume les nœuds correspondants et assombrit le reste ; Entrée sélectionne le premier résultat.",
+        "action": "input",
+        "risk": "none",
+        "keywords": ["recherche", "rechercher", "filtre", "search"]
+      },
+      {
+        "page": "app:neural",
+        "target": "tour.legend",
+        "purpose": "Read node colors and link types / Lire les couleurs de nœuds et types de liens.",
+        "behavior": "Static legend: hierarchy lines vs semantic synapses, one dot per node type. / Légende statique : arborescence vs synapses sémantiques, un point par type de nœud.",
+        "action": "observe",
+        "risk": "none",
+        "keywords": ["couleurs", "légende", "types", "legend"]
+      },
+      {
+        "page": "app:neural",
+        "target": "tour.refresh",
+        "purpose": "Rebuild the map from current memory / Reconstruire la carte depuis la mémoire actuelle.",
+        "behavior": "Fetches a fresh tree from the OpenViking gateway and redraws. / Réinterroge la passerelle OpenViking et redessine la carte.",
+        "action": "click",
+        "risk": "none",
+        "keywords": ["rafraîchir", "actualiser", "refresh"]
+      },
+      {
+        "page": "app:neural",
+        "target": "tour.help",
+        "purpose": "Replay the guided tour / Rejouer la visite guidée.",
+        "behavior": "Opens the bilingual guided tour at any time. / Ouvre la visite guidée bilingue à tout moment.",
+        "action": "click",
+        "risk": "none",
+        "keywords": ["aide", "visite", "tour", "help"]
       }
     ]
   }

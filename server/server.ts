@@ -1,46 +1,39 @@
-// Page server entry (Bun runs .ts natively, no build step). Self-contained
-// by contract: payload files are installed as `ob-plugin-<id>-<name>`, so a
-// frozen install cannot resolve relative imports between payload modules —
-// settings, gateway client and graph builder live here, separated by banner
-// comments. Env: OPEN_BOT_PAGE_PORT, OPEN_BOT_PAGE_TOKEN, OPEN_BOT_PLUGIN_ID,
-// and OPEN_BOT_PAGE_UI on frozen installs (the control plane bundles
-// index.html into one self-contained file at install). Reviewed local
-// installs import index.html from a snapshot. Only development previews
-// hot-reload edits.
+// Page server entry built on @open-bot/plugin-server (strict TypeScript,
+// zero boilerplate: auth, opaque-frame CORS, /healthz, frozen OPEN_BOT_PAGE_UI
+// vs live index.html bundling, WS bounds, and shutdown are enforced by the
+// host). Self-contained by contract: frozen installs rename payload files
+// (`ob-plugin-<id>-<name>`), so a frozen entry cannot resolve relative
+// imports between payload modules — settings, graph builder and gateway
+// client live here, separated by banner comments. Env: OPENVIKING_URL,
+// OPENVIKING_API_KEY (never printed, never sent elsewhere). Reviewed local
+// installs import index.html from a snapshot; only dev previews hot-reload.
 
-import { chmod, mkdir } from "node:fs/promises"
+import { chmod } from "node:fs/promises"
+import {
+  definePluginServer,
+  servePlugin,
+  type PluginRequestContext,
+  type PluginRuntime,
+} from "@open-bot/plugin-server"
 
-const HOME = process.env.HOME ?? "/home/agent"
+// ===== Réglages (module pur, testable hors ligne) ============================
 
-// ===== Réglages (module pur, testable hors ligne) ===========================
-
-export type Settings = { configs?: Record<string, unknown> }
-
-export const CONFIG_FILE = `${HOME}/.config/open-bot/plugin-viking-neural.json`
-
-export const readSettings = async (file: string = CONFIG_FILE): Promise<Settings> => {
-  try {
-    return JSON.parse(await Bun.file(file).text()) as Settings
-  } catch {
-    // Fichier absent ou illisible : les défauts s'appliquent, jamais une erreur.
-    return {}
-  }
-}
-
+/** Réglages du plugin : clés plates du fichier `plugin-viking-neural.json`
+ * (section `settings` lue par le framework). Les valeurs arrivent typiquement
+ * en chaînes (champs du tableau de bord) — `num` coércit proprement. */
 export const num = (v: unknown, def: number, min: number, max: number): number => {
   const n = typeof v === "number" ? v : Number(v)
   return Number.isFinite(n) ? Math.min(max, Math.max(min, Math.round(n))) : def
 }
 
-export const options = async (
-  file: string = CONFIG_FILE,
-): Promise<{ depth: number; maxNodes: number; showSessions: boolean }> => {
-  const s = await readSettings(file)
-  const c = s.configs ?? {}
-  const rawSessions = c.sessions_contenu
+export type GraphOptions = { depth: number; maxNodes: number; showSessions: boolean }
+
+export const optionsOf = (settings: Record<string, unknown> | undefined): GraphOptions => {
+  const s = settings ?? {}
+  const rawSessions = s.sessions_contenu
   return {
-    depth: num(c.profondeur, 5, 1, 12),
-    maxNodes: num(c.max_noeuds, 400, 20, 1500),
+    depth: num(s.profondeur, 5, 1, 12),
+    maxNodes: num(s.max_noeuds, 400, 20, 1500),
     showSessions: rawSessions === undefined ? true : rawSessions === true || rawSessions === "true",
   }
 }
@@ -121,7 +114,7 @@ export const hash32 = (s: string): number => {
 /** Code décoratif style HUD (« PV-1783 »), stable pour un même chemin. */
 export const codeFor = (id: string): string => {
   const h = hash32(id)
-  const letter = (shift: number) => ALPHABET[(h >>> shift) % ALPHABET.length]
+  const letter = (shift: number) => ALPHABET[(h >>> shift) % ALPHABET.length] ?? "A"
   return `${letter(4)}${letter(12)}-${String(h % 10000).padStart(4, "0")}`
 }
 
@@ -238,7 +231,7 @@ export function buildGraph(entries: TreeEntry[], opts: BuildOptions = {}): Graph
   const nodes: GraphNode[] = kept.map((e) => {
     const id = e.uri ?? ""
     const parts = partsOf(id)
-    const label = parts.length ? parts[parts.length - 1] : "racine"
+    const label = (parts.length > 0 ? parts[parts.length - 1] : undefined) ?? "racine"
     const mod = e.modTime ? Date.parse(e.modTime) : NaN
     sizes.set(id, typeof e.size === "number" && e.size > 0 ? e.size : 0)
     return {
@@ -277,8 +270,10 @@ export function buildGraph(entries: TreeEntry[], opts: BuildOptions = {}): Graph
   let total = 0
   for (let i = 0; i < nodes.length && total < synapseCap; i++) {
     const a = nodes[i]
+    if (!a) continue
     for (let j = i + 1; j < nodes.length && total < synapseCap; j++) {
       const b = nodes[j]
+      if (!b) continue
       if ((synCount.get(a.id) ?? 0) >= perNodeCap || (synCount.get(b.id) ?? 0) >= perNodeCap) continue
       if (parentOf(a.id) === parentOf(b.id)) continue
       const ta = toks.get(a.id) ?? new Set()
@@ -330,7 +325,7 @@ const KEY = process.env.OPENVIKING_API_KEY ?? ""
 
 let sessionId = ""
 // Passerelle sans état (aucun « mcp-session-id » renvoyé) : une seule
-// négociation suffit, les appels suivants partent directement en tools/call.
+// négociation suffit, les appels suivants partient directement en tools/call.
 let sessionReady = false
 let nextId = 1
 
@@ -393,7 +388,7 @@ async function rpc(method: string, params: unknown): Promise<unknown> {
 // Poignée de main MCP partagée : les N zones parallèles de buildLive
 // réutilisent la même initialisation en cours au lieu d'en ouvrir N. La
 // passerelle peut être sans état (aucun « mcp-session-id » renvoyé) : une
-// seule négociation suffit, les appels suivants partent directement en
+// seule négociation suffit, les appels suivants partient directement en
 // tools/call.
 let sessionPromise: Promise<void> | null = null
 
@@ -401,7 +396,7 @@ const initSession = async (): Promise<void> => {
   await rpc("initialize", {
     protocolVersion: "2025-06-18",
     capabilities: {},
-    clientInfo: { name: "viking-neural", version: "0.3.0" },
+    clientInfo: { name: "viking-neural", version: "0.4.0" },
   })
   sessionReady = true
   try {
@@ -564,62 +559,60 @@ export async function readMemory(uri: string, limit = 60000): Promise<string> {
   }
 }
 
-// ===== Serveur de page ======================================================
+// ===== Carte : cache mémoire + fichier, ventilation par zone =================
 
-const port = Number(process.env.OPEN_BOT_PAGE_PORT ?? 4740)
-
-// API auth for anything beyond /healthz. The dashboard proxy and public
-// /hooks inject the page token. Plugin previews inject fresh local tokens.
-const expectedToken = process.env.OPEN_BOT_PAGE_TOKEN ?? ""
-const authorized = (req: Request) =>
-  expectedToken !== "" && expectedToken !== "dev-preview" &&
-  req.headers.get("x-open-bot-page-token") === expectedToken
-
-// HOME-based paths; réglages et cache vivent hors du checkout.
-const DATA_DIR = `${HOME}/.open-bot/pages-data/viking-neural`
-const CACHE_FILE = `${DATA_DIR}/graph.json`
 const TTL_MS = 10 * 60_000
 
 // La passerelle ne recurse pas sous la racine « viking:// » (les zones de
 // premier niveau sont des magasins séparés) : on liste la racine, puis un
 // appel par zone avec la profondeur restante. Une zone qui échoue ne prive
 // pas les autres — sa branche reste au niveau du dossier racine.
-const buildLive = async (): Promise<Graph> => {
-  const { depth, maxNodes, showSessions } = await options()
+const buildLive = async (opts: GraphOptions): Promise<Graph> => {
   const roots = await fetchTree("viking://", 1, 100)
-  const per = Math.max(1, depth - 1)
+  const per = Math.max(1, opts.depth - 1)
   const branches = await Promise.all([
     Promise.resolve(roots),
     ...roots
       .map((r) => r.uri)
       .filter((u): u is string => typeof u === "string" && u.trim() !== "")
-      .map((uri) => fetchTree(uri, per, maxNodes * 3).catch(() => [] as TreeEntry[])),
+      .map((uri) => fetchTree(uri, per, opts.maxNodes * 3).catch(() => [] as TreeEntry[])),
   ])
   return buildGraph(branches.flat(), {
-    maxNodes,
+    maxNodes: opts.maxNodes,
     dirDepthCap: 6,
-    hideSessionsContent: !showSessions,
+    hideSessionsContent: !opts.showSessions,
   })
 }
 
-const serveGraph = async (refresh: boolean): Promise<Response> => {
+// Cache mémoire (une lecture disque économisée par requête chaude) — l'entrée
+// contient des extraits de mémoire : jamais imprimée ni journalisée.
+let graphMemCache: { text: string; at: number } | null = null
+
+const serveGraph = async (ctx: PluginRequestContext, refresh: boolean): Promise<Response> => {
   if (!vikingConfigured()) {
     // 200 : l'état « non configuré » est une réponse applicative, pas un
     // échec transport — la page affiche son message dédié.
     return Response.json({ ok: false, error: "openviking_unconfigured" })
   }
-  const cache = Bun.file(CACHE_FILE)
-  if (!refresh && (await cache.exists()) && Date.now() - cache.lastModified < TTL_MS) {
-    return new Response(await cache.text(), { headers: { "content-type": "application/json" } })
+  if (!refresh && graphMemCache && Date.now() - graphMemCache.at < TTL_MS) {
+    return new Response(graphMemCache.text, { headers: { "content-type": "application/json" } })
   }
+  const cacheFile = `${ctx.dataDir(true)}/graph.json`
+  const cache = Bun.file(cacheFile)
+  if (!refresh && (await cache.exists()) && Date.now() - cache.lastModified < TTL_MS) {
+    const text = await cache.text()
+    graphMemCache = { text, at: Date.now() }
+    return new Response(text, { headers: { "content-type": "application/json" } })
+  }
+  const { settings } = ctx.config.read<Record<string, unknown>>()
   try {
-    const graph = await buildLive()
+    const graph = await buildLive(optionsOf(settings))
     const payload = JSON.stringify({ ok: true, stale: false, graph })
     try {
-      await mkdir(DATA_DIR, { recursive: true })
-      await Bun.write(CACHE_FILE, payload)
+      await Bun.write(cacheFile, payload)
       // Le cache contient des extraits de mémoire : lisible par le propriétaire seul.
-      await chmod(CACHE_FILE, 0o600)
+      await chmod(cacheFile, 0o600)
+      graphMemCache = { text: payload, at: Date.now() }
     } catch {
       // Cache non bloquant : la réponse part même si l'écriture échoue.
     }
@@ -631,7 +624,9 @@ const serveGraph = async (refresh: boolean): Promise<Response> => {
       try {
         const stale = JSON.parse(await cache.text()) as Record<string, unknown>
         stale.stale = true
-        return Response.json(stale)
+        const text = JSON.stringify(stale)
+        graphMemCache = { text, at: Date.now() }
+        return new Response(text, { headers: { "content-type": "application/json" } })
       } catch {
         // Cache illisible : on tombe sur l'erreur normalisée ci-dessous.
       }
@@ -640,14 +635,15 @@ const serveGraph = async (refresh: boolean): Promise<Response> => {
   }
 }
 
-// Contenu complet d'une mémoire : uri validée (préfixe viking://, longueur
-// bornée), lecture via la passerelle, taille plafonnée par readMemory.
+// Contenu complet d'une mémoire : uri validée D'ABORD (préfixe viking://,
+// longueur bornée), puis état non configuré, puis lecture via la passerelle
+// (taille plafonnée par readMemory).
 const serveMemory = async (uri: string | null): Promise<Response> => {
-  if (!vikingConfigured()) {
-    return Response.json({ ok: false, error: "openviking_unconfigured" })
-  }
   if (!uri || !uri.startsWith("viking://") || uri.includes("..") || uri.length > 512) {
     return Response.json({ ok: false, error: "uri_invalide" }, { status: 400 })
+  }
+  if (!vikingConfigured()) {
+    return Response.json({ ok: false, error: "openviking_unconfigured" })
   }
   try {
     const content = await readMemory(uri)
@@ -657,99 +653,184 @@ const serveMemory = async (uri: string | null): Promise<Response> => {
   }
 }
 
-// ===== Activité en direct ====================================================
-// Diff des écritures : on relit l'arborescence (même ventilation par zone)
-// et on ne garde que ce qui a changé depuis « since » — c'est la trace
-// visible de la pensée au travail (remember, edit, write). Le résultat est
-// partagé 3 s pour ne pas marteler la passerelle si plusieurs clients sondent.
+// ===== Activité en direct (WebSocket, marche plafonnée) ======================
+// Diff des écritures : on relit l'arborescence (même ventilation que la carte)
+// et on ne garde que ce qui a changé récemment — c'est la trace visible de la
+// pensée au travail (remember, edit, write). v0.4.0 : plus de sondage HTTP —
+// le serveur pousse sur le WebSocket `/api/ws` et ne marche la passerelle
+// qu'au plus toutes les 15 s ET seulement quand au moins un client est
+// connecté (le client ferme le socket quand l'onglet est masqué). v0.3.0
+// martelait la passerelle d'une marche complète toutes les ~4 s : c'était la
+// source principale du lag.
 type ActivityEvent = { uri: string; label: string; at: number }
 
+const ACTIVITY_MIN_INTERVAL_MS = 15_000
+const ACTIVITY_CACHE_LIMIT = 120
+const ACTIVITY_PUSH_LIMIT = 60
+
 let activityCache: { polledAt: number; events: ActivityEvent[] } | null = null
-let activityPolling = false
+let activityWalking = false
+let lastWalkAt = 0
 
-const pollActivity = async (): Promise<void> => {
-  const { depth, maxNodes } = await options()
-  const roots = await fetchTree("viking://", 1, 100)
-  const per = Math.max(1, depth - 1)
-  const branches = await Promise.all([
-    Promise.resolve(roots),
-    ...roots
-      .map((r) => r.uri)
-      .filter((u): u is string => typeof u === "string" && u.trim() !== "")
-      .map((uri) => fetchTree(uri, per, maxNodes * 3).catch(() => [] as TreeEntry[])),
-  ])
-  const events: ActivityEvent[] = []
-  for (const e of branches.flat()) {
-    if (!e.uri || !e.modTime) continue
-    const at = Date.parse(e.modTime)
-    if (!Number.isFinite(at)) continue
-    const parts = e.uri.replace(/^viking:\/\//, "").split("/").filter(Boolean)
-    events.push({ uri: e.uri, label: parts[parts.length - 1] ?? e.uri, at })
+const activitySnapshot = (): Record<string, unknown> => ({
+  type: "activity",
+  events: (activityCache?.events ?? []).slice(0, ACTIVITY_PUSH_LIMIT),
+  now: Date.now(),
+})
+
+const walkActivity = async (rt: PluginRuntime): Promise<void> => {
+  if (activityWalking) return
+  activityWalking = true
+  try {
+    const opts = optionsOf(rt.config.read<Record<string, unknown>>().settings)
+    const roots = await fetchTree("viking://", 1, 100)
+    const per = Math.max(1, opts.depth - 1)
+    const branches = await Promise.all([
+      Promise.resolve(roots),
+      ...roots
+        .map((r) => r.uri)
+        .filter((u): u is string => typeof u === "string" && u.trim() !== "")
+        .map((uri) => fetchTree(uri, per, opts.maxNodes * 3).catch(() => [] as TreeEntry[])),
+    ])
+    const events: ActivityEvent[] = []
+    for (const e of branches.flat()) {
+      if (!e.uri || !e.modTime) continue
+      const at = Date.parse(e.modTime)
+      if (!Number.isFinite(at)) continue
+      const parts = e.uri.replace(/^viking:\/\//, "").split("/").filter(Boolean)
+      events.push({ uri: e.uri, label: parts[parts.length - 1] ?? e.uri, at })
+    }
+    events.sort((a, b) => b.at - a.at)
+    activityCache = { polledAt: Date.now(), events: events.slice(0, ACTIVITY_CACHE_LIMIT) }
+    lastWalkAt = Date.now()
+    if (rt.hub.size("activity") > 0) rt.hub.broadcast("activity", activitySnapshot())
+  } catch {
+    // Passerelle injoignable : on vide le cache ; les clients gardent leur état.
+    activityCache = null
+  } finally {
+    activityWalking = false
   }
-  events.sort((a, b) => b.at - a.at)
-  activityCache = { polledAt: Date.now(), events: events.slice(0, 120) }
 }
 
-const serveActivity = async (since: number): Promise<Response> => {
-  if (!vikingConfigured()) {
-    return Response.json({ ok: false, error: "openviking_unconfigured" })
-  }
-  if (!activityCache) {
-    // Premier sondage : réponse synchrone (la passerelle répond en <2 s).
-    try {
-      await pollActivity()
-    } catch {
-      return Response.json({ ok: false, error: "gateway_error" }, { status: 502 })
-    }
-  } else if (Date.now() - activityCache.polledAt > 3000 && !activityPolling) {
-    // Rafraîchissement en arrière-plan, la réponse part du cache existant.
-    activityPolling = true
-    pollActivity()
-      .catch(() => {
-        activityCache = null
-      })
-      .finally(() => {
-        activityPolling = false
-      })
-  }
-  const events = (activityCache?.events ?? []).filter((e) => e.at > since).slice(0, 60)
-  return Response.json({ ok: true, events, now: Date.now() })
+/** Marche plafonnée : clients abonnés requis + intervalle minimum respecté. */
+const maybeWalk = (rt: PluginRuntime, minIntervalMs: number): void => {
+  if (activityWalking || rt.hub.size("activity") === 0) return
+  if (Date.now() - lastWalkAt < minIntervalMs) return
+  void walkActivity(rt)
 }
 
-// The "/" route branches on the mode: the HTML import is only valid as a
-// static routes value, so pick the table before the server starts. Startup
-// stays behind import.meta.main: tests import the pure functions above
-// without binding a port or loading the UI.
-if (import.meta.main) {
-  const routes = process.env.OPEN_BOT_PAGE_UI
-    ? {
-        "/": () =>
-          new Response(Bun.file(process.env.OPEN_BOT_PAGE_UI as string), {
-            headers: { "content-type": "text/html; charset=utf-8" },
-          }),
-      }
-    : { "/": await import("./index.html").then((m) => m.default) }
+// ===== Définition du serveur =================================================
 
-  const server = Bun.serve({
-    port,
-    routes,
-    async fetch(req) {
-      const url = new URL(req.url)
-      // /healthz is the control plane's readiness probe. Answer 503 from it
-      // while the server is still loading: the control plane then keeps
-      // waiting (up to dashboard.pages.startTimeoutSeconds) and answers
-      // requests "starting" instead of forwarding them to a half-ready server.
-      if (url.pathname === "/healthz") return new Response("ok")
-      if (!authorized(req)) return new Response("unauthorized", { status: 401 })
-      if (url.pathname === "/api/ping") return Response.json({ pong: Date.now() })
-      if (url.pathname === "/api/graph") return await serveGraph(url.searchParams.get("refresh") === "1")
-      if (url.pathname === "/api/memory") return await serveMemory(url.searchParams.get("uri"))
-    if (url.pathname === "/api/activity") {
-      return await serveActivity(Number(url.searchParams.get("since") ?? "0") || 0)
-    }
-      return new Response("not found", { status: 404 })
+export const app = definePluginServer({
+  ui: {
+    routes: ["/"],
+    html: () => import("./index.html"),
+  },
+
+  routes: {
+    "GET /api/graph": (ctx) => serveGraph(ctx, ctx.url.searchParams.get("refresh") === "1"),
+    "GET /api/memory": (ctx) => serveMemory(ctx.url.searchParams.get("uri")),
+  },
+
+  ws: {
+    "/api/ws": {
+      auth: "owner",
+      maxPayloadLength: 4096,
+      open(ws, rt) {
+        rt.hub.add("activity", ws)
+        // Instantané immédiat depuis le cache existant (peut être vide).
+        ws.send(JSON.stringify(activitySnapshot()))
+        // Premier client : rafraîchir tout de suite (intervalle court).
+        maybeWalk(rt, 10_000)
+      },
     },
-  })
+  },
 
-  console.log(`viking-neural page server on :${server.port}`)
+  onStart(rt) {
+    // Veille d'activité : ne marche la passerelle que pour des auditeurs
+    // présents, au plus toutes les 15 s. Nettoyage au signal d'arrêt.
+    const timer = setInterval(() => maybeWalk(rt, ACTIVITY_MIN_INTERVAL_MS), 5_000)
+    rt.signal.addEventListener(
+      "abort",
+      () => {
+        clearInterval(timer)
+        activityCache = null
+      },
+      { once: true },
+    )
+  },
+
+  // Runs inside ob-sandbox during `ob-plugin doctor`, `ob-plugin compat-test`,
+  // and automatically after open-bot framework updates. Hermetic: no network,
+  // no host filesystem reads, no subprocesses, no CPU spin loops.
+  async selfTest(t) {
+    await t.check("réglages : défauts, chaînes du tableau de bord et bornage", () => {
+      t.assertEqual(optionsOf(undefined), { depth: 5, maxNodes: 400, showSessions: true })
+      t.assertEqual(optionsOf({}), { depth: 5, maxNodes: 400, showSessions: true })
+      t.assertEqual(
+        optionsOf({ profondeur: "10", max_noeuds: "1500", sessions_contenu: "true" }),
+        { depth: 10, maxNodes: 1500, showSessions: true },
+      )
+      t.assertEqual(
+        optionsOf({ profondeur: "99", max_noeuds: "abc", sessions_contenu: false }),
+        { depth: 12, maxNodes: 400, showSessions: false },
+      )
+    })
+
+    await t.check("graphe : fixture pure avec arêtes d'arbre et synapse", () => {
+      const g = buildGraph(
+        [
+          { uri: "viking://user", isDir: true },
+          { uri: "viking://user/memoires", isDir: true },
+          { uri: "viking://user/memoires/alpha.md", abstract: "Pommes et poires du verger" },
+          { uri: "viking://resources/gamma.md", abstract: "Pommes et poires du verger partagé" },
+        ],
+        { maxNodes: 100, synapseMin: 0.3 },
+      )
+      t.assertEqual(g.nodes.length, 4)
+      t.assert(
+        g.edges.some((e) => e.kind === "tree" && e.a === "viking://user" && e.b === "viking://user/memoires"),
+        "arête parent→enfant attendue",
+      )
+      t.assert(g.edges.some((e) => e.kind === "synapse"), "synapse inter-branche attendue")
+      for (const n of g.nodes) {
+        t.assert(n.importance >= 0 && n.importance <= 1, "importance bornée 0..1")
+        t.assert(/^[A-Z]{2}-\d{4}$/.test(n.code), "code HUD stable")
+      }
+    })
+
+    await t.check("listing paginé et URI enfant", () => {
+      const ok = parseListText("[dir] agent\n[file] memo.md\n(more entries available)")
+      t.assertEqual(ok.entries.length, 2)
+      t.assert(ok.more, "pied de page pagination")
+      t.assertEqual(parseListText("(no entries under rien)").entries.length, 0)
+      t.assertEqual(joinChildUri("viking://", "agent"), "viking://agent")
+      t.assertEqual(joinChildUri("viking://user", "memo.md"), "viking://user/memo.md")
+    })
+
+    await t.check("auth : 401 anonyme, 403 page-seul sur /api/graph", async () => {
+      t.assertEqual((await t.fetch("/api/graph")).status, 401)
+      t.assertEqual((await t.fetch("/api/graph", { auth: "page" })).status, 403)
+    })
+
+    await t.check("graphe sans passerelle configurée : état applicatif 200", async () => {
+      const res = await t.fetch("/api/graph", { auth: "owner" })
+      t.assertEqual(res.status, 200)
+      const body = (await res.json()) as { ok?: boolean; error?: string }
+      t.assertEqual(body.ok, false)
+      t.assertEqual(body.error, "openviking_unconfigured")
+    })
+
+    await t.check("lecture : URI invalide rejetée 400", async () => {
+      t.assertEqual((await t.fetch("/api/memory?uri=mauvais", { auth: "owner" })).status, 400)
+      t.assertEqual(
+        (await t.fetch(`/api/memory?uri=${encodeURIComponent("http://evil/x")}`, { auth: "owner" })).status,
+        400,
+      )
+    })
+  },
+})
+
+if (import.meta.main) {
+  await servePlugin(app)
 }

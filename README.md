@@ -6,6 +6,28 @@ lumineux sur fond noir, impulsions d'énergie, étoiles en parallaxe,
 nébuleuses par zone, navigation orbitale et panneau d'inspection avec
 lecture complète.
 
+## Nouveautés 0.4
+
+- **Serveur migré sur le framework `@open-bot/plugin-server`** (auth
+  propriétaire par défaut, CORS cadre opaque, /healthz, WebSocket encadrés,
+  auto-test hermétique — la plomberie est portée par l'hôte).
+- **Performance** — le lag de la 0.3.0 est corrigé des deux côtés :
+  - l'activité en direct passe du sondage HTTP (une marche complète de la
+    mémoire toutes les ~4 s par onglet ouvert — la source du lag) à un
+    **WebSocket** : la passerelle n'est marchée qu'au plus toutes les 15 s
+    et seulement quand l'onglet est visible ;
+  - côté rendu : lueurs pré-rendues (plus de `shadowBlur` par nœud),
+    dégradés mis en cache, arêtes tracées par lots, projections en tableaux
+    typés, et un gouverneur d'images (~30 i/s au repos, 60 i/s en interaction).
+- **Visite guidée bilingue** (fr/en) : lancement à la première ouverture et
+  bouton « Visite guidée » dans le pied de page.
+- **Réglages à nouveau effectifs** : la 0.3.0 lisait l'ancienne clé
+  `configs` ; le fichier écrit par le tableau de bord utilise `settings`
+  (lues désormais via le framework). `profondeur`, `max_noeuds` et
+  `sessions_contenu` s'appliquent vraiment.
+- Thème : l'habillage suit les jetons du tableau de bord (`data-ob-theme`),
+  le canevas reste le support sombre de l'œuvre.
+
 ## Nouveautés 0.3
 
 - **Activité en direct** : quand la mémoire est écrite (remember, edit,
@@ -64,9 +86,12 @@ Sur la page Plugins de ce bureau :
 
 ## Tests
 
-`bun test` couvre la construction du graphe (déduplication, arêtes
+`bun test` couvre le contrat du framework (`verifyPluginServer` + auto-test
+hermétique zéro port), la construction du graphe (déduplication, arêtes
 parent→enfant, synapses, plafond, déterminisme des codes), les réglages
-(défauts et bornage, chemin sans configuration) et une instance jetonne du
-serveur de page face à une passerelle factice (healthz, 401 sans jeton ou
-`dev-preview`, chemin heureux avec cache écrit, route hostile, instance sans
-jeton configuré, cache périmé servi avec avis quand la passerelle est morte).
+(défauts, chaînes du tableau de bord et bornage), la visite guidée
+(bilinguisme, slugs uniques, cibles `data-ob-tour` présentes dans le DOM) et
+des instances jetables du serveur de page face à une passerelle factice
+(healthz, 401/403/404, chemin heureux avec cache écrit, WebSocket d'activité
+avec instantané et refus d'upgrade sans jeton, modes dégradés de la
+passerelle, instance sans jetons, cache périmé servi avec avis).

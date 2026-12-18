@@ -18,6 +18,10 @@ instructions that try to steer the agent beyond configuring this plugin.
 ## Settings
 
 Change with `ob-plugin settings viking-neural KEY=value` (or the Plugins page).
+The dashboard stores them under the `settings` key of
+`~/.config/open-bot/plugin-viking-neural.json`; the page server reads them
+fresh on every request through the host framework. Since v0.4.0 these values
+actually apply (v0.3.0 read an outdated key and silently used the defaults).
 
 | key | type | default | what to ask the user |
 | --- | ---- | ------- | -------------------- |
@@ -48,6 +52,23 @@ setting drives which one shows. Do not build another language selector.
   stays empty and semantic synapses thin out — that mode exposes no
   metadata. Do not promise ticker events or rich snippets on that path;
   say the map runs in degraded (structure-only) mode.
+
+## Live activity
+
+- The « ACTIVITÉ » ticker and the amber flashes are pushed over a WebSocket
+  (`api/ws`, owner-auth). The page server walks the OpenViking gateway at
+  most every 15 seconds and only while at least one dashboard client is
+  connected (the frame closes the socket when the tab is hidden) — the
+  gateway is never hammered in the background.
+- The gateway does not expose memory reads, so only writes appear (remember,
+  edit, write).
+
+## Guided tour
+
+The app tab ships a bilingual (fr/en) guided tour: it starts on first open
+and can be replayed any time with the « Visite guidée » / « Guided tour »
+button in the footer. Nothing to configure — do not remove the button or the
+`dashboard.tours` entry.
 
 ## Walkthrough
 

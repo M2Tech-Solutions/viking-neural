@@ -1,11 +1,10 @@
-// Tests purs du module de réglages : défauts et bornage (chemin sans config).
+// Tests purs du module de réglages : défauts et bornage. Le tableau de bord
+// écrit les valeurs en chaînes sous la clé `settings` (lue par le framework) —
+// les deux formats (nombre, chaîne) doivent coérciter pareil.
 import { describe, expect, test } from "bun:test"
-import { mkdtemp, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
-import { num, options } from "../server/server"
+import { num, optionsOf } from "../server/server"
 
-describe("num / options", () => {
+describe("num / optionsOf", () => {
   test("num : défaut sur absent, non numérique, NaN ; bornage et arrondi", () => {
     expect(num(undefined, 5, 1, 12)).toBe(5)
     expect(num("abc", 5, 1, 12)).toBe(5)
@@ -15,25 +14,21 @@ describe("num / options", () => {
     expect(num(4, 5, 1, 12)).toBe(4)
   })
 
-  test("options : fichier absent → défauts (profondeur 5, max_noeuds 400, sessions visibles)", async () => {
-    expect(await options("/n/existe/pas/plugin-viking-neural.json")).toEqual({
-      depth: 5,
-      maxNodes: 400,
-      showSessions: true,
-    })
+  test("optionsOf : réglages absents → défauts (profondeur 5, max_noeuds 400, sessions visibles)", () => {
+    expect(optionsOf(undefined)).toEqual({ depth: 5, maxNodes: 400, showSessions: true })
+    expect(optionsOf({})).toEqual({ depth: 5, maxNodes: 400, showSessions: true })
   })
 
-  test("options : lit configs et borne les valeurs hors limites", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "vn-settings-"))
-    const file = join(dir, "plugin-viking-neural.json")
-    await writeFile(
-      file,
-      JSON.stringify({ configs: { profondeur: 99, max_noeuds: "trop", sessions_contenu: true } }),
-    )
-    try {
-      expect(await options(file)).toEqual({ depth: 12, maxNodes: 400, showSessions: true })
-    } finally {
-      await rm(dir, { recursive: true, force: true })
-    }
+  test("optionsOf : format réel du tableau de bord (chaînes) et bornage hors limites", () => {
+    expect(optionsOf({ profondeur: "10", max_noeuds: "1500", sessions_contenu: "true" })).toEqual({
+      depth: 10,
+      maxNodes: 1500,
+      showSessions: true,
+    })
+    expect(optionsOf({ profondeur: "99", max_noeuds: "abc", sessions_contenu: false })).toEqual({
+      depth: 12,
+      maxNodes: 400,
+      showSessions: false,
+    })
   })
 })

@@ -9,7 +9,7 @@
   </head>
   <body>
     <main id="app">
-      <canvas id="net" tabindex="0" aria-label="Carte interactive de la mémoire OpenViking"></canvas>
+      <canvas id="net" tabindex="0" aria-label="Carte interactive de la mémoire OpenViking" data-ob-tour="tour.map"></canvas>
 
       <header id="hud-top">
         <h1 class="hud-title"><span id="title-main">Réseau neuronal</span> <span id="title-dim" class="hud-dim">// mémoire OpenViking</span></h1>
@@ -18,9 +18,9 @@
 
       <div id="hud-left">
         <label class="sr-only" for="search" id="search-label">Rechercher dans la mémoire</label>
-        <input id="search" type="search" placeholder="Rechercher…" autocomplete="off" spellcheck="false" />
+        <input id="search" type="search" placeholder="Rechercher…" autocomplete="off" spellcheck="false" data-ob-tour="tour.search" />
         <div id="count" class="hud-dim" role="status"></div>
-        <div id="legend"></div>
+        <div id="legend" data-ob-tour="tour.legend"></div>
       </div>
 
       <aside id="panel" hidden tabindex="-1">
@@ -43,7 +43,8 @@
           <span id="activity" hidden><i class="adot"></i><span id="activity-on">activité</span> : <span id="activity-label"></span> · <span id="activity-count" class="hud-dim"></span></span>
           <span id="partial" hidden>carte partielle</span>
           <span id="stale" hidden>cache antérieur</span>
-          <button id="refresh" type="button" class="btn">Rafraîchir</button>
+          <button id="help" type="button" class="btn" data-ob-tour="tour.help" hidden>Visite guidée</button>
+          <button id="refresh" type="button" class="btn" data-ob-tour="tour.refresh">Rafraîchir</button>
         </span>
       </footer>
     </main>

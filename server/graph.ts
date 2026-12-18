@@ -75,7 +75,7 @@ export const hash32 = (s: string): number => {
 /** Code décoratif style HUD (« PV-1783 »), stable pour un même chemin. */
 export const codeFor = (id: string): string => {
   const h = hash32(id)
-  const letter = (shift: number) => ALPHABET[(h >>> shift) % ALPHABET.length]
+  const letter = (shift: number) => ALPHABET[(h >>> shift) % ALPHABET.length] ?? "A"
   return `${letter(4)}${letter(12)}-${String(h % 10000).padStart(4, "0")}`
 }
 
@@ -192,7 +192,7 @@ export function buildGraph(entries: TreeEntry[], opts: BuildOptions = {}): Graph
   const nodes: GraphNode[] = kept.map((e) => {
     const id = e.uri ?? ""
     const parts = partsOf(id)
-    const label = parts.length ? parts[parts.length - 1] : "racine"
+    const label = (parts.length > 0 ? parts[parts.length - 1] : undefined) ?? "racine"
     const mod = e.modTime ? Date.parse(e.modTime) : NaN
     sizes.set(id, typeof e.size === "number" && e.size > 0 ? e.size : 0)
     return {
@@ -231,8 +231,10 @@ export function buildGraph(entries: TreeEntry[], opts: BuildOptions = {}): Graph
   let total = 0
   for (let i = 0; i < nodes.length && total < synapseCap; i++) {
     const a = nodes[i]
+    if (!a) continue
     for (let j = i + 1; j < nodes.length && total < synapseCap; j++) {
       const b = nodes[j]
+      if (!b) continue
       if ((synCount.get(a.id) ?? 0) >= perNodeCap || (synCount.get(b.id) ?? 0) >= perNodeCap) continue
       if (parentOf(a.id) === parentOf(b.id)) continue
       const ta = toks.get(a.id) ?? new Set()

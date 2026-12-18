@@ -1,0 +1,67 @@
+{
+  "id": "neural-tour",
+  "title": "Guided tour · Visite guidée",
+  "version": 1,
+  "steps": [
+    {
+      "id": "map",
+      "page": "app:neural",
+      "target": "tour.map",
+      "title": { "en": "The memory in 3D", "fr": "La mémoire en 3D" },
+      "description": {
+        "en": "Each glowing point is a memory, folder or skill. Drag to orbit, wheel or pinch to zoom, double-click (or 0) to reframe.",
+        "fr": "Chaque point lumineux est une mémoire, un dossier ou une habileté. Glissez pour pivoter, molette ou pincement pour zoomer, double-clic (ou 0) pour recadrer."
+      },
+      "highlight": "circle",
+      "advance": "next"
+    },
+    {
+      "id": "search",
+      "page": "app:neural",
+      "target": "tour.search",
+      "title": { "en": "Find a memory", "fr": "Retrouver une mémoire" },
+      "description": {
+        "en": "Type a word: matching nodes stay lit, the rest dims. Enter selects the first match.",
+        "fr": "Tapez un mot : les nœuds correspondants restent allumés, le reste s'assombrit. Entrée sélectionne le premier résultat."
+      },
+      "highlight": "circle",
+      "advance": "next"
+    },
+    {
+      "id": "legend",
+      "page": "app:neural",
+      "target": "tour.legend",
+      "title": { "en": "Reading the map", "fr": "Lire la carte" },
+      "description": {
+        "en": "White lines are the folder tree, cyan links are semantic synapses; one color per node type — the bigger a node, the more important it is.",
+        "fr": "Les lignes blanches sont l'arborescence, les liens cyan sont des synapses sémantiques ; une couleur par type de nœud — plus un nœud est gros, plus il est important."
+      },
+      "highlight": "circle",
+      "advance": "next"
+    },
+    {
+      "id": "refresh",
+      "page": "app:neural",
+      "target": "tour.refresh",
+      "title": { "en": "Refresh", "fr": "Rafraîchir" },
+      "description": {
+        "en": "New memories written since the last visit? Click Refresh to rebuild the map from the live gateway.",
+        "fr": "De nouvelles mémoires écrites depuis votre dernière visite ? Cliquez Rafraîchir pour reconstruire la carte depuis la passerelle."
+      },
+      "highlight": "circle",
+      "advance": "next"
+    },
+    {
+      "id": "help",
+      "page": "app:neural",
+      "target": "tour.help",
+      "title": { "en": "Replay anytime", "fr": "À rejouer quand vous voulez" },
+      "description": {
+        "en": "This button reopens this guided tour. Amber flashes on the map show memory writes as they happen. Enjoy exploring!",
+        "fr": "Ce bouton rouvre la visite guidée. Les flashs ambre sur la carte montrent les écritures en mémoire en direct. Bonne exploration !"
+      },
+      "highlight": "circle",
+      "advance": "next"
+    }
+  ]
+}

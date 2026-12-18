@@ -2,6 +2,14 @@
 // tridimensionnelle déterministe, caméra orbitale (lacet / tangence /
 // distance) et projection perspective sur canvas 2D — tri par profondeur,
 // lueurs, codes HUD. Aucune dépendance externe.
+//
+// v0.4.0 — performance : projections en tableaux typés indexés (plus de Map
+// par chaîne ni d'allocation par trame), sprites de lueur pré-rendus (plus
+// de shadowBlur par nœud, l'opération canvas la plus coûteuse), dégradés
+// (vignette, nébuleuses) mis en cache, arêtes tracées par lots de paliers
+// d'alpha, étoiles par lots, bornes recalculées seulement pendant la
+// physique, auto-rotation dépendante du temps. Le gouverneur d'images vit
+// dans app.ts et s'appuie sur isPhysicsActive().
 import { hash32, type Graph, type GraphNode } from "./graph"
 
 export type EngineNode = GraphNode & {
@@ -57,7 +65,8 @@ export type DrawState = {
 export type Engine = {
   nodes: EngineNode[]
   resize(): void
-  tick(): void
+  /** dt optionnel (ms) pour une dérive auto-rotation dépendante du temps. */
+  tick(now?: number): void
   draw(s: DrawState): void
   pick(px: number, py: number): EngineNode | null
   orbit(dx: number, dy: number): void
@@ -65,6 +74,8 @@ export type Engine = {
   resetCam(): void
   focus(id: string): void
   autoRotate(on: boolean): void
+  /** Physique ou caméra en mouvement (le gouverneur d'images d'app.ts). */
+  isPhysicsActive(): boolean
 }
 
 const DIST_MIN = 260
@@ -73,6 +84,9 @@ const PITCH_MAX = 1.35
 const FOCAL = 700
 
 const CAM_DEFAULT = { yaw: 0.6, pitch: 0.35 }
+
+const rgba = (c: [number, number, number], a: number): string =>
+  `rgba(${c[0]},${c[1]},${c[2]},${a})`
 
 export function createEngine(
   canvas: HTMLCanvasElement,
@@ -115,7 +129,28 @@ export function createEngine(
     }
   })
   const byId = new Map(nodes.map((n) => [n.id, n]))
+  // Index id → position (les boucles chaudes travaillent par indice, jamais
+  // par clé de chaîne).
+  const indexOf = new Map<string, number>()
+  nodes.forEach((n, i) => indexOf.set(n.id, i))
+
   const edges = graph.edges.filter((e) => ids.has(e.a) && ids.has(e.b) && e.a !== e.b)
+  // Arêtes pré-indéxées pour la physique et le rendu.
+  const edgeIdx: { ia: number; ib: number; kind: "tree" | "synapse" }[] = []
+  for (const e of edges) {
+    const ia = indexOf.get(e.a)
+    const ib = indexOf.get(e.b)
+    if (ia === undefined || ib === undefined) continue
+    edgeIdx.push({ ia, ib, kind: e.kind })
+  }
+
+  // Projections écran (CSS px) en tableaux typés — ramassage de clic, arêtes,
+  // impulsions et étiquettes lisent ici, zéro Map par trame.
+  const N = nodes.length
+  const px = new Float32Array(N)
+  const py = new Float32Array(N)
+  const ps = new Float32Array(N)
+  const pd = new Float32Array(N)
 
   // Champ d'étoiles en parallaxe : sphère lointaine, scintillement déterministe.
   const stars = Array.from({ length: 140 }, (_, i) => {
@@ -133,33 +168,56 @@ export function createEngine(
 
   // Impulsions d'énergie voyageant le long des arêtes : toutes les synapses +
   // un échantillon d'arêtes d'arborescence.
-  const pulses: { a: string; b: string; kind: "tree" | "synapse"; phase: number; speed: number }[] = []
+  const pulses: { ia: number; ib: number; kind: "tree" | "synapse"; phase: number; speed: number }[] = []
   {
-    const syn = edges.filter((e) => e.kind === "synapse")
-    const tree = edges.filter((e) => e.kind === "tree")
-    for (const e of syn) {
-      pulses.push({
-        a: e.a,
-        b: e.b,
-        kind: e.kind,
-        phase: hash32(e.a + e.b) % 1000,
-        speed: 0.6 + (hash32(e.b) % 5) * 0.12,
-      })
-    }
-    for (let i = 0; i < tree.length; i += 6) {
-      const e = tree[i]
-      pulses.push({
-        a: e.a,
-        b: e.b,
-        kind: e.kind,
-        phase: hash32(e.b + e.a) % 1000,
-        speed: 0.5 + (hash32(e.a) % 5) * 0.1,
-      })
+    let treeSeen = 0
+    for (const e of edgeIdx) {
+      if (e.kind === "synapse") {
+        pulses.push({
+          ia: e.ia,
+          ib: e.ib,
+          kind: e.kind,
+          phase: hash32(`${e.ia}:${e.ib}`) % 1000,
+          speed: 0.6 + (hash32(`s${e.ib}`) % 5) * 0.12,
+        })
+      } else if (treeSeen++ % 6 === 0) {
+        pulses.push({
+          ia: e.ia,
+          ib: e.ib,
+          kind: e.kind,
+          phase: hash32(`t${e.ib}:${e.ia}`) % 1000,
+          speed: 0.5 + (hash32(`t${e.ia}`) % 5) * 0.1,
+        })
+      }
     }
   }
 
   // Teinte de nébuleuse par zone (les 4 plus grosses zones seulement).
   const CLUSTER_TINTS: (keyof Palette)[] = ["cyan", "violet", "teal", "synapse"]
+
+  // Sprites de lueur pré-rendus (une image par couleur) — remplace
+  // shadowBlur par nœud par un drawImage, ordre de grandeur moins coûteux.
+  const sprites = new Map<keyof Palette, HTMLCanvasElement>()
+  const spriteOf = (key: keyof Palette): HTMLCanvasElement => {
+    const cached = sprites.get(key)
+    if (cached) return cached
+    const size = 64
+    const c = document.createElement("canvas")
+    c.width = size
+    c.height = size
+    const g2 = c.getContext("2d")
+    const col = pal[key]
+    if (g2 && col) {
+      const grad = g2.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2)
+      grad.addColorStop(0, rgba(col, 0.85))
+      grad.addColorStop(0.3, rgba(col, 0.35))
+      grad.addColorStop(1, rgba(col, 0))
+      g2.fillStyle = grad
+      g2.fillRect(0, 0, size, size)
+    }
+    sprites.set(key, c)
+    return c
+  }
 
   // Caméra orbitale centrée sur le CENTROÏDE du réseau (pas l'origine du
   // monde) : pivoter fait tourner le nuage sur place. Auto-cadrage : la
@@ -185,7 +243,7 @@ export function createEngine(
     const dists = nodes
       .map((n) => Math.hypot(n.x - centroid.x, n.y - centroid.y, n.z - centroid.z))
       .sort((a, b) => a - b)
-    const p90 = dists[Math.min(dists.length - 1, Math.floor(dists.length * 0.9))]
+    const p90 = dists[Math.min(dists.length - 1, Math.floor(dists.length * 0.9))] ?? 220
     fitRadius = Math.max(220, p90 * 1.15)
   }
   recomputeBounds()
@@ -194,18 +252,24 @@ export function createEngine(
   let camTarget: { yaw: number; pitch: number; dist: number } | null = null
   let auto = opts.motion
   let lastInput = 0
+  let lastTickAt = 0
   let dpr = 1
   let frameCount = 0
+
+  // Vignette mise en cache (recréée au resize seulement).
+  let vignette: CanvasGradient | null = null
 
   const resize = () => {
     dpr = Math.min(2, window.devicePixelRatio || 1)
     canvas.width = Math.max(1, Math.round(canvas.clientWidth * dpr))
     canvas.height = Math.max(1, Math.round(canvas.clientHeight * dpr))
+    vignette = null
   }
 
   // Au-delà de 800 nœuds, la physique est figée (le placement initial reste lisible).
   const simulate = nodes.length <= 800
-  let settled = false
+  // Déjà au repos si la physique ne tourne pas : les bornes n'y bougeront plus.
+  let settled = !simulate
   let calm = 0
 
   const wrapDelta = (from: number, to: number): number => {
@@ -215,9 +279,10 @@ export function createEngine(
     return d
   }
 
-  const tick = () => {
+  const tick = (now?: number) => {
+    const dt = lastTickAt && now ? Math.min(100, Math.max(0, now - lastTickAt)) : 16.7
+    if (now) lastTickAt = now
     frameCount++
-    if (frameCount % 15 === 0) recomputeBounds()
     if (camTarget) {
       cam.yaw += wrapDelta(cam.yaw, camTarget.yaw) * 0.09
       cam.pitch += (camTarget.pitch - cam.pitch) * 0.09
@@ -234,18 +299,18 @@ export function createEngine(
       }
     } else if (auto && performance.now() - lastInput > 6000) {
       // Dérive lente quand personne ne navigue (désactivée si mouvement réduit).
-      cam.yaw += 0.0016
+      // Dépendante du temps : la vitesse ne change pas avec le gouverneur d'images.
+      cam.yaw += 0.0016 * (dt / 16.7)
     }
-    if (!simulate) return
-    // Détection de stabilisation : quand tout est immobile, la physique
-    // s'endort (le rendu et la caméra continuent sans coût O(n²)).
-    if (settled) return
+    if (!simulate || settled) return
 
     const REP = 18000
     for (let i = 0; i < nodes.length; i++) {
       const a = nodes[i]
+      if (!a) continue
       for (let j = i + 1; j < nodes.length; j++) {
         const b = nodes[j]
+        if (!b) continue
         let dx = b.x - a.x
         let dy = b.y - a.y
         let dz = b.z - a.z
@@ -270,9 +335,9 @@ export function createEngine(
         b.vz += uz * f
       }
     }
-    for (const e of edges) {
-      const a = byId.get(e.a)
-      const b = byId.get(e.b)
+    for (const e of edgeIdx) {
+      const a = nodes[e.ia]
+      const b = nodes[e.ib]
       if (!a || !b) continue
       const rest = e.kind === "tree" ? 110 : 170
       const dx = b.x - a.x
@@ -310,11 +375,13 @@ export function createEngine(
     } else {
       calm = 0
     }
+    // Bornes : recalculées seulement pendant la physique (toutes les 30 frames).
+    if (frameCount % 30 === 0) recomputeBounds()
   }
 
   // Projection perspective centrée sur le centroïde : rotation lacet (Y) puis
-  // tangence (X), échelle f/Z.
-  const project = (x: number, y: number, z: number) => {
+  // tangence (X), échelle f/Z — résultat écrit dans les tableaux typés.
+  const projectInto = (i: number, x: number, y: number, z: number) => {
     const lx = x - centroid.x
     const ly = y - centroid.y
     const lz = z - centroid.z
@@ -327,15 +394,73 @@ export function createEngine(
     const Y = ly * cp - Z1 * sp
     const Z2 = ly * sp + Z1 * cp + cam.dist
     const s = FOCAL / Math.max(120, Z2)
-    return { sx: X * s, sy: Y * s, s, depth: Z2 }
+    px[i] = X * s
+    py[i] = Y * s
+    ps[i] = s
+    pd[i] = Z2
   }
-
-  // Dernières projections écran (CSS px) — le ramassage de clic s'appuie dessus.
-  const proj = new Map<string, { sx: number; sy: number; s: number }>()
 
   // Ondulation à la sélection : un anneau se propage du nœud choisi.
   let lastSel: string | null = null
   let selAt = 0
+
+  // Tampon d'ordre du peintre, rempli et trié en place à chaque trame.
+  const order: number[] = nodes.map((_, i) => i)
+
+  // Nébuleuses : dégradés mis en cache, recalculés au plus toutes les 20
+  // trames pendant la physique, puis figés au repos.
+  type Nebula = { x: number; y: number; rad: number; grad: CanvasGradient }
+  let nebulaCache: Nebula[] = []
+
+  const buildNebulas = (cx: number, cy: number) => {
+    const acc = new Map<string, { x: number; y: number; z: number; n: number }>()
+    for (const n of nodes) {
+      const a = acc.get(n.cluster) ?? { x: 0, y: 0, z: 0, n: 0 }
+      a.x += n.x
+      a.y += n.y
+      a.z += n.z
+      a.n++
+      acc.set(n.cluster, a)
+    }
+    const out: Nebula[] = []
+    graph.clusters
+      .filter((c) => acc.has(c.name))
+      .slice(0, 4)
+      .forEach((c, i) => {
+        const a = acc.get(c.name)
+        if (!a) return
+        const p = projectIntoCache(a.x / a.n, a.y / a.n, a.z / a.n)
+        const tint = pal[CLUSTER_TINTS[i % CLUSTER_TINTS.length]] ?? pal.cyan
+        const rad = Math.max(40, fitRadius * 1.15 * p.s)
+        const g = ctx.createRadialGradient(cx + p.x, cy + p.y, 0, cx + p.x, cy + p.y, rad)
+        g.addColorStop(0, rgba(tint, 0.055))
+        g.addColorStop(1, rgba(tint, 0))
+        out.push({ x: cx + p.x - rad, y: cy + p.y - rad, rad: rad * 2, grad: g })
+      })
+    nebulaCache = out
+  }
+
+  // Projection ponctuelle sans écrire les tableaux (nébuleuses, étoiles).
+  const projectCache = { x: 0, y: 0, s: 0, depth: 0 }
+  const projectIntoCache = (x: number, y: number, z: number) => {
+    const lx = x - centroid.x
+    const ly = y - centroid.y
+    const lz = z - centroid.z
+    const cy = Math.cos(cam.yaw)
+    const sy = Math.sin(cam.yaw)
+    const X = lx * cy - lz * sy
+    const Z1 = lx * sy + lz * cy
+    const cp = Math.cos(cam.pitch)
+    const sp = Math.sin(cam.pitch)
+    const Y = ly * cp - Z1 * sp
+    const Z2 = ly * sp + Z1 * cp + cam.dist
+    const s = FOCAL / Math.max(120, Z2)
+    projectCache.x = X * s
+    projectCache.y = Y * s
+    projectCache.s = s
+    projectCache.depth = Z2
+    return projectCache
+  }
 
   const draw = (st: DrawState) => {
     const w = canvas.width
@@ -343,114 +468,132 @@ export function createEngine(
     const cx = w / (2 * dpr)
     const cy = h / (2 * dpr)
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
-    const [br, bg, bb] = pal.canvas
-    ctx.fillStyle = `rgb(${br},${bg},${bb})`
+    ctx.fillStyle = rgba(pal.canvas, 1)
     ctx.fillRect(0, 0, cx * 2, cy * 2)
-    const [vr, vg, vb] = pal.vignette
-    const grad = ctx.createRadialGradient(cx, cy, Math.min(cx, cy) * 0.2, cx, cy, Math.max(cx, cy) * 0.8)
-    grad.addColorStop(0, `rgba(${vr},${vg},${vb},0)`)
-    grad.addColorStop(1, `rgba(${vr},${vg},${vb},0.85)`)
-    ctx.fillStyle = grad
+    if (!vignette) {
+      const grad = ctx.createRadialGradient(cx, cy, Math.min(cx, cy) * 0.2, cx, cy, Math.max(cx, cy) * 0.8)
+      grad.addColorStop(0, rgba(pal.vignette, 0))
+      grad.addColorStop(1, rgba(pal.vignette, 0.85))
+      vignette = grad
+    }
+    ctx.fillStyle = vignette
     ctx.fillRect(0, 0, cx * 2, cy * 2)
 
     // Couche lumineuse : étoiles, nébuleuses, arêtes, impulsions et nœuds
     // s'additionnent (composite « lighter ») — les chevauchements brillent.
     ctx.globalCompositeOperation = "lighter"
 
-    // Étoiles en parallaxe (sphère lointaine, scintillement lent).
-    for (const st2 of stars) {
-      const p = project(st2.x, st2.y, st2.z)
-      if (p.depth < 50) continue
-      const tw = 0.35 + 0.3 * Math.sin(st.time / 900 + st2.tw)
-      ctx.fillStyle = `rgba(${pal.edge[0]},${pal.edge[1]},${pal.edge[2]},${tw * Math.min(1, p.s)})`
-      ctx.fillRect(cx + p.sx, cy + p.sy, 1, 1)
+    // Étoiles en parallaxe : un lot de rectangles par palier de scintillement
+    // (4 remplissages au lieu de 140 changements de fillStyle).
+    {
+      const buckets: Path2D[] = [new Path2D(), new Path2D(), new Path2D(), new Path2D()]
+      for (const star of stars) {
+        const p = projectIntoCache(star.x, star.y, star.z)
+        if (p.depth < 50) continue
+        const tw = 0.35 + 0.3 * Math.sin(st.time / 900 + star.tw)
+        const a = tw * Math.min(1, p.s)
+        const bi = Math.min(3, Math.max(0, Math.floor(a * 4)))
+        buckets[bi]?.rect(cx + p.x, cy + p.y, 1, 1)
+      }
+      buckets.forEach((b, i) => {
+        ctx.fillStyle = rgba(pal.edge, 0.15 + i * 0.15)
+        ctx.fill(b)
+      })
     }
 
-    // Nébuleuses : halo très subtil autour des centres des grosses zones.
-    {
-      const acc = new Map<string, { x: number; y: number; z: number; n: number }>()
-      for (const n of nodes) {
-        const a = acc.get(n.cluster) ?? { x: 0, y: 0, z: 0, n: 0 }
-        a.x += n.x
-        a.y += n.y
-        a.z += n.z
-        a.n++
-        acc.set(n.cluster, a)
-      }
-      const ordered = graph.clusters
-        .filter((c) => acc.has(c.name))
-        .slice(0, 4)
-      ordered.forEach((c, i) => {
-        const a = acc.get(c.name)!
-        const p = project(a.x / a.n, a.y / a.n, a.z / a.n)
-        const tint = pal[CLUSTER_TINTS[i % CLUSTER_TINTS.length]]
-        const rad = Math.max(40, fitRadius * 1.15 * p.s)
-        const g = ctx.createRadialGradient(cx + p.sx, cy + p.sy, 0, cx + p.sx, cy + p.sy, rad)
-        g.addColorStop(0, `rgba(${tint[0]},${tint[1]},${tint[2]},0.055)`)
-        g.addColorStop(1, `rgba(${tint[0]},${tint[1]},${tint[2]},0)`)
-        ctx.fillStyle = g
-        ctx.fillRect(cx + p.sx - rad, cy + p.sy - rad, rad * 2, rad * 2)
-      })
+    // Nébuleuses : halo très subtil autour des centres des grosses zones
+    // (dégradés recréés au plus toutes les 20 trames, figés au repos).
+    if (!nebulaCache.length || (!settled && frameCount % 20 === 0)) {
+      buildNebulas(cx, cy)
+    }
+    for (const neb of nebulaCache) {
+      ctx.fillStyle = neb.grad
+      ctx.fillRect(neb.x, neb.y, neb.rad, neb.rad)
+    }
+
+    // Projection de tous les nœuds dans les tableaux typés.
+    for (let i = 0; i < nodes.length; i++) {
+      const n = nodes[i]
+      if (n) projectInto(i, n.x, n.y, n.z)
     }
 
     const focusId = st.sel ?? st.hover
     const q = st.matches
-    const pre = nodes.map((n) => {
-      const p = project(n.x, n.y, n.z)
-      return { n, sx: cx + p.sx, sy: cy + p.sy, s: p.s, depth: p.depth }
-    })
 
-    // Arêtes : alpha selon la profondeur moyenne (les proches brillent plus).
-    ctx.lineWidth = 1
-    for (const e of edges) {
-      const pa = proj.get(e.a)
-      const pb = proj.get(e.b)
-      if (!pa || !pb) continue
-      const actHit =
-        (st.activity.has(e.a) && st.time - (st.activity.get(e.a) ?? 0) < 3500) ||
-        (st.activity.has(e.b) && st.time - (st.activity.get(e.b) ?? 0) < 3500)
-      const active = focusId === e.a || focusId === e.b || actHit
-      const searched = q ? q.has(e.a) || q.has(e.b) : true
-      const avgS = (pa.s + pb.s) / 2
-      const depthA = Math.max(0.3, Math.min(1.15, avgS))
-      let alpha: number
-      let col: number[]
-      if (e.kind === "tree") {
-        col = actHit ? [pal.amber[0], pal.amber[1], pal.amber[2]] : [pal.edge[0], pal.edge[1], pal.edge[2]]
-        alpha = (actHit ? 0.5 : active ? 0.5 : q ? (searched ? 0.26 : 0.03) : 0.1) * depthA
-      } else {
-        col = actHit ? [pal.amber[0], pal.amber[1], pal.amber[2]] : [pal.synapse[0], pal.synapse[1], pal.synapse[2]]
-        alpha = (actHit ? 0.65 : active ? 0.7 : q ? (searched ? 0.4 : 0.025) : 0.2) * depthA
+    // Arêtes par lots : un Path2D par palier d'alpha (0.05) × couleur —
+    // quelques strokes par trame au lieu d'un par arête. La couleur découle
+    // du type d'arête et du flash d'activité (ambre).
+    {
+      const buckets = new Map<string, Path2D>()
+      const ACT_MS = 3500
+      for (const e of edgeIdx) {
+        const paS = ps[e.ia]
+        const pbS = ps[e.ib]
+        if (paS === undefined || pbS === undefined) continue
+        const idA = nodes[e.ia]?.id ?? ""
+        const idB = nodes[e.ib]?.id ?? ""
+        const actA = st.activity.get(idA)
+        const actB = st.activity.get(idB)
+        const actHit =
+          (actA !== undefined && st.time - actA < ACT_MS) ||
+          (actB !== undefined && st.time - actB < ACT_MS)
+        const active = focusId === idA || focusId === idB || actHit
+        const searched = q ? q.has(idA) || q.has(idB) : true
+        const avgS = (paS + pbS) / 2
+        const depthA = Math.max(0.3, Math.min(1.15, avgS))
+        let alpha: number
+        if (e.kind === "tree") {
+          alpha = (actHit ? 0.5 : active ? 0.5 : q ? (searched ? 0.26 : 0.03) : 0.1) * depthA
+        } else {
+          alpha = (actHit ? 0.65 : active ? 0.7 : q ? (searched ? 0.4 : 0.025) : 0.2) * depthA
+        }
+        const tier = Math.max(0, Math.min(11, Math.floor(alpha / 0.05)))
+        const key = `${e.kind}:${actHit ? 1 : 0}:${tier}`
+        let path = buckets.get(key)
+        if (!path) {
+          path = new Path2D()
+          buckets.set(key, path)
+        }
+        path.moveTo(cx + (px[e.ia] ?? 0), cy + (py[e.ia] ?? 0))
+        path.lineTo(cx + (px[e.ib] ?? 0), cy + (py[e.ib] ?? 0))
       }
-      ctx.strokeStyle = `rgba(${col[0]},${col[1]},${col[2]},${alpha})`
-      ctx.beginPath()
-      ctx.moveTo(pa.sx, pa.sy)
-      ctx.lineTo(pb.sx, pb.sy)
-      ctx.stroke()
+      for (const [key, path] of buckets) {
+        const [kindStr, actStr, tierStr] = key.split(":")
+        const col = actStr === "1" ? pal.amber : kindStr === "synapse" ? pal.synapse : pal.edge
+        ctx.strokeStyle = rgba(col, (Number(tierStr) + 0.5) * 0.05)
+        ctx.lineWidth = 1
+        ctx.stroke(path)
+      }
     }
 
     // Impulsions d'énergie voyageant le long des arêtes (cyan = synapse).
     for (const pu of pulses) {
-      const pa = proj.get(pu.a)
-      const pb = proj.get(pu.b)
-      if (!pa || !pb) continue
+      const xa = px[pu.ia]
+      const ya = py[pu.ia]
+      const xb = px[pu.ib]
+      const yb = py[pu.ib]
+      if (xa === undefined || ya === undefined || xb === undefined || yb === undefined) continue
+      const sAvg = ((ps[pu.ia] ?? 1) + (ps[pu.ib] ?? 1)) / 2
       const tt = (st.time * 0.00025 * pu.speed + pu.phase / 1000) % 1
-      const x = pa.sx + (pb.sx - pa.sx) * tt
-      const y = pa.sy + (pb.sy - pa.sy) * tt
-      const sAvg = (pa.s + pb.s) / 2
+      const x = cx + xa + (xb - xa) * tt
+      const y = cy + ya + (yb - ya) * tt
       const col = pu.kind === "synapse" ? pal.synapse : pal.node
-      ctx.fillStyle = `rgba(${col[0]},${col[1]},${col[2]},${0.5 * Math.min(1, sAvg)})`
+      ctx.fillStyle = rgba(col, 0.5 * Math.min(1, sAvg))
       ctx.beginPath()
       ctx.arc(x, y, Math.max(0.8, 1.7 * sAvg), 0, Math.PI * 2)
       ctx.fill()
     }
 
-    // Nœuds du plus lointain au plus proche (algorithme du peintre).
-    pre.sort((p, q2) => q2.depth - p.depth)
-    proj.clear()
-    for (const p of pre) {
-      const n = p.n
-      proj.set(n.id, { sx: p.sx, sy: p.sy, s: p.s })
+    // Nœuds du plus lointain au plus proche (algorithme du peintre) — ordre
+    // trié dans un tampon d'indices réutilisé (zéro allocation par trame).
+    for (let i = 0; i < nodes.length; i++) order[i] = i
+    order.sort((a, b) => (pd[b] ?? 0) - (pd[a] ?? 0))
+    for (const i of order) {
+      const n = nodes[i]
+      if (!n) continue
+      const sx = cx + (px[i] ?? 0)
+      const sy = cy + (py[i] ?? 0)
+      const s = ps[i] ?? 1
       const active = focusId === n.id
       const actAt = st.activity.get(n.id)
       const actAge = actAt !== undefined ? (st.time - actAt) / 3500 : 1
@@ -464,10 +607,13 @@ export function createEngine(
           (0.6 + 1.15 * n.importance) *
           (flashing ? 1 + (1 - actAge) * 0.5 : 1) *
           dust) *
-        Math.max(0.55, Math.min(2.2, p.s))
-      const pulse = active ? 1 + Math.sin(st.time / 300) * 0.18 : 1
+        Math.max(0.55, Math.min(2.2, s))
+      // Pulsation de sélection : vive 1,6 s après le clic, puis statique.
+      const selAge = st.time - selAt
+      const pulseEnv = st.sel && st.sel === lastSel ? Math.max(0, 1 - selAge / 1600) : 0
+      const pulse = active ? 1 + Math.sin(st.time / 300) * 0.18 * pulseEnv : 1
       const ck = TYPE_COLOR[n.type] ?? "node"
-      const base = active ? [pal.amber[0], pal.amber[1], pal.amber[2]] : pal[ck]
+      const base = active ? pal.amber : (pal[ck] ?? pal.node)
       const dim =
         (n.kind === "dir" && !active && !flashing ? 0.72 : 1) * (n.type === "session" ? 0.55 : 1)
       const alpha = active
@@ -476,27 +622,30 @@ export function createEngine(
           ? inSearch
             ? 0.95
             : 0.06
-          : Math.min(dim, 0.5 + 0.55 * p.s)
-      ctx.shadowColor = `rgba(${base[0]},${base[1]},${base[2]},${alpha})`
-      ctx.shadowBlur = active ? 18 : flashing ? 16 : n.type === "memory" ? 9 : 5 + 9 * n.importance
-      ctx.fillStyle = `rgba(${base[0]},${base[1]},${base[2]},${alpha})`
+          : Math.min(dim, 0.5 + 0.55 * s)
+      // Lueur : sprite pré-rendu (zéro shadowBlur).
+      const glow = spriteOf(ck)
+      const d = rr * pulse * 6
+      ctx.globalAlpha = alpha
+      ctx.drawImage(glow, sx - d / 2, sy - d / 2, d, d)
+      ctx.globalAlpha = 1
+      ctx.fillStyle = rgba(base, alpha)
       ctx.beginPath()
-      ctx.arc(p.sx, p.sy, Math.max(1.1, rr * pulse), 0, Math.PI * 2)
+      ctx.arc(sx, sy, Math.max(1.1, rr * pulse), 0, Math.PI * 2)
       ctx.fill()
       if (n.type === "zone") {
-        ctx.shadowBlur = 0
-        ctx.strokeStyle = `rgba(${pal.cyan[0]},${pal.cyan[1]},${pal.cyan[2]},${0.4 * alpha})`
+        ctx.strokeStyle = rgba(pal.cyan, 0.4 * alpha)
+        ctx.lineWidth = 1
         ctx.beginPath()
-        ctx.arc(p.sx, p.sy, Math.max(1.2, rr + 4 * p.s), 0, Math.PI * 2)
+        ctx.arc(sx, sy, Math.max(1.2, rr + 4 * s), 0, Math.PI * 2)
         ctx.stroke()
       }
       if (flashing) {
         // Activité en direct : onde ambre qui se propage du nœud touché.
-        ctx.shadowBlur = 0
-        ctx.strokeStyle = `rgba(${pal.amber[0]},${pal.amber[1]},${pal.amber[2]},${(1 - actAge) * 0.85})`
+        ctx.strokeStyle = rgba(pal.amber, (1 - actAge) * 0.85)
         ctx.lineWidth = 1.5
         ctx.beginPath()
-        ctx.arc(p.sx, p.sy, Math.max(2, rr + actAge * 22 * p.s), 0, Math.PI * 2)
+        ctx.arc(sx, sy, Math.max(2, rr + actAge * 22 * s), 0, Math.PI * 2)
         ctx.stroke()
         ctx.lineWidth = 1
       }
@@ -510,47 +659,45 @@ export function createEngine(
       lastSel = st.sel
     }
     if (selAt && st.sel) {
-      const p = proj.get(st.sel)
-      if (p) {
+      const selIdx = indexOf.get(st.sel)
+      if (selIdx !== undefined) {
         const tt = Math.min(1, (st.time - selAt) / 1200)
-        ctx.strokeStyle = `rgba(${pal.cyan[0]},${pal.cyan[1]},${pal.cyan[2]},${(1 - tt) * 0.55})`
+        ctx.strokeStyle = rgba(pal.cyan, (1 - tt) * 0.55)
         ctx.lineWidth = 1.5
         ctx.beginPath()
-        ctx.arc(p.sx, p.sy, Math.max(2, tt * 52 * p.s), 0, Math.PI * 2)
+        ctx.arc(cx + (px[selIdx] ?? 0), cy + (py[selIdx] ?? 0), Math.max(2, tt * 52 * (ps[selIdx] ?? 1)), 0, Math.PI * 2)
         ctx.stroke()
         ctx.lineWidth = 1
       }
     }
     ctx.font = "10px system-ui, sans-serif"
-    for (const n of nodes) {
-      const p = proj.get(n.id)
-      if (!p) continue
+    for (let i = 0; i < nodes.length; i++) {
+      const n = nodes[i]
+      if (!n) continue
+      const s = ps[i] ?? 1
       const active = focusId === n.id
       const inSearch = q ? q.has(n.id) : true
-      const showLabel = active || (q !== null && inSearch) || (!q && n.importance >= 0.55 && p.s > 0.45)
+      const showLabel = active || (q !== null && inSearch) || (!q && n.importance >= 0.55 && s > 0.45)
       if (!showLabel) continue
       const text = `${n.code}  ${n.label}`
       const wText = ctx.measureText(text).width
-      const x0 = p.sx + 6
-      const y0 = p.sy - 7
-      ctx.fillStyle = `rgba(${pal.canvas[0]},${pal.canvas[1]},${pal.canvas[2]},0.55)`
+      const x0 = cx + (px[i] ?? 0) + 6
+      const y0 = cy + (py[i] ?? 0) - 7
+      ctx.fillStyle = rgba(pal.canvas, 0.55)
       ctx.fillRect(x0 - 3, y0 - 2, wText + 6, 14)
-      ctx.fillStyle = active
-        ? `rgba(${pal.amber[0]},${pal.amber[1]},${pal.amber[2]},0.95)`
-        : `rgba(${pal.cyan[0]},${pal.cyan[1]},${pal.cyan[2]},0.85)`
+      ctx.fillStyle = active ? rgba(pal.amber, 0.95) : rgba(pal.cyan, 0.85)
       ctx.fillText(text, x0, y0 + 9)
     }
-    ctx.shadowBlur = 0
   }
 
-  const pick = (px: number, py: number): EngineNode | null => {
+  const pick = (pxc: number, pyc: number): EngineNode | null => {
     let best: EngineNode | null = null
     let bd = Infinity
-    for (const n of nodes) {
-      const p = proj.get(n.id)
-      if (!p) continue
-      const d = Math.hypot(p.sx - px, p.sy - py)
-      const reach = Math.max(10, 8 * p.s)
+    for (let i = 0; i < nodes.length; i++) {
+      const n = nodes[i]
+      if (!n) continue
+      const d = Math.hypot((px[i] ?? 0) - pxc, (py[i] ?? 0) - pyc)
+      const reach = Math.max(10, 8 * (ps[i] ?? 1))
       if (d < reach && d < bd) {
         best = n
         bd = d
@@ -607,6 +754,8 @@ export function createEngine(
     auto = on && opts.motion
   }
 
+  const isPhysicsActive = (): boolean => !settled || camTarget !== null
+
   return {
     nodes,
     resize,
@@ -618,5 +767,6 @@ export function createEngine(
     resetCam,
     focus,
     autoRotate,
+    isPhysicsActive,
   }
 }

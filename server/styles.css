@@ -38,6 +38,16 @@
     --danger: #f97066;
   }
 }
+/* Suivre le thème du tableau de bord : quand le shell pose data-ob-theme,
+   les jetons --ob-* priment (l'habillage suit, le canevas reste l'œuvre). */
+:root[data-ob-theme] {
+  --bg: var(--ob-background);
+  --surface: var(--ob-surface);
+  --text: var(--ob-text);
+  --muted: var(--ob-muted);
+  --border: var(--ob-border);
+  --accent: var(--ob-primary);
+}
 
 html,
 body {
@@ -441,5 +451,17 @@ body {
   }
   #hud-stats {
     display: none;
+  }
+  /* Pied de page enveloppable : conseil + boutons sans débordement. */
+  #hud-bottom {
+    flex-wrap: wrap;
+    row-gap: 4px;
+  }
+  #hint {
+    display: none;
+  }
+  .hud-right {
+    flex-wrap: wrap;
+    justify-content: flex-end;
   }
 }
