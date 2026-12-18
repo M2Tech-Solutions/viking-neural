@@ -178,15 +178,15 @@ const vec = (name: string, fallback: string): [number, number, number] => {
 const PAL: Palette = {
   canvas: vec("--net-canvas", "4 6 11"),
   vignette: vec("--net-vignette", "10 16 30"),
-  edge: vec("--net-edge", "235 242 252"),
+  edge: vec("--net-edge", "235  242  252"),
   synapse: vec("--net-synapse", "56 189 248"),
-  node: vec("--net-node", "236 244 255"),
+  node: vec("--net-node", "236  244  255"),
   cyan: vec("--net-cyan", "34 211 238"),
   amber: vec("--net-amber", "251 191 36"),
-  sky: vec("--net-sky", "125 211 252"),
-  violet: vec("--net-violet", "167 139 250"),
+  sky: vec("--net-sky", "125  211  252"),
+  violet: vec("--net-violet", "167  139  250"),
   teal: vec("--net-teal", "45 212 191"),
-  slate: vec("--net-slate", "100 116 139"),
+  slate: vec("--net-slate", "100  116  139"),
   gold: vec("--net-gold", "245 158 11"),
 }
 

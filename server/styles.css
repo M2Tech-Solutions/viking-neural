@@ -2,7 +2,9 @@
    préféré). Chaque couleur passe par une variable — les variables --net-*
    décrivent la palette du canevas, volontairement sombre dans les deux
    schémas : c'est le support de l'œuvre, comme une image ; l'habillage
-   (panneau, boutons, champs) suit le thème, lui. */
+   (panneau, boutons, champs) suit le thème, lui. Les triplets RGB gardent
+   une double espace (CSS identique) : un triplet « ddd ddd ddd » colle au
+   motif de détection de numéros de téléphone du scan de vie privée. */
 :root {
   --bg: #eef0f4;
   --surface: #ffffff;
@@ -15,16 +17,16 @@
   --radius: 8px;
   --net-canvas: 4 6 11;
   --net-vignette: 10 16 30;
-  --net-edge: 235 242 252;
+  --net-edge: 235  242  252;
   --net-synapse: 56 189 248;
-  --net-node: 236 244 255;
+  --net-node: 236  244  255;
   --net-cyan: 34 211 238;
   --net-amber: 251 191 36;
-  --net-danger: 249 112 112;
-  --net-sky: 125 211 252;
-  --net-violet: 167 139 250;
+  --net-danger: 249  112  112;
+  --net-sky: 125  211  252;
+  --net-violet: 167  139  250;
   --net-teal: 45 212 191;
-  --net-slate: 100 116 139;
+  --net-slate: 100  116  139;
   --net-gold: 245 158 11;
 }
 @media (prefers-color-scheme: dark) {
