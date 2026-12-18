@@ -98,3 +98,9 @@ button in the footer. Nothing to configure — do not remove the button or the
 - Empty map with « Aucune mémoire indexée » : the memory has no entries at
   its root yet; add memories, then press « Réessayer ».
 - Map feels slow or crowded : lower `max_noeuds` (e.g. 150) or `profondeur`.
+- Settings changed but the map looks the same : the map rebuilds on the next
+  tab load with the new settings (the cache is fingerprinted per settings) —
+  or press « Rafraîchir » on the map for an immediate rebuild. If it STILL
+  does not change, check the file
+  `~/.config/open-bot/plugin-viking-neural.json` (section `settings`) and
+  the page server log.

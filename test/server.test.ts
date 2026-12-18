@@ -201,6 +201,26 @@ describe("serveur de page (framework)", () => {
     expect((await stat(cachePath)).isFile()).toBe(true)
   })
 
+  test("changement de réglages : le cache est invalidé sans refresh (signalement v0.5.1)", async () => {
+    const dir1 = join(home, ".config", "open-bot")
+    await mkdir(dir1, { recursive: true })
+    const cfgPath = join(dir1, "plugin-viking-neural.json")
+    // Réglages A → construit (empreinte A) ; réglages B → la requête SANS
+    // refresh doit reconstruire (nouvelle empreinte), pas servir le cache.
+    await writeFile(cfgPath, JSON.stringify({ settings: { max_noeuds: "30" }, language: "fr" }))
+    const a = (await (await fetch(url("/api/graph"), { headers: OWNER })).json()) as { fp?: string }
+    await writeFile(cfgPath, JSON.stringify({ settings: { max_noeuds: "60" }, language: "fr" }))
+    const b = (await (await fetch(url("/api/graph"), { headers: OWNER })).json()) as {
+      fp?: string
+      ok?: boolean
+    }
+    expect(a.fp).toBeDefined()
+    expect(b.ok).toBe(true)
+    expect(b.fp).not.toBe(a.fp)
+    // Réglages absents à nouveau pour les tests suivants.
+    await rm(cfgPath)
+  })
+
   test("route inconnue : 401 sans jeton, 404 avec jeton propriétaire", async () => {
     expect((await fetch(url("/api/secret"))).status).toBe(401)
     expect((await fetch(url("/api/secret"), { headers: OWNER })).status).toBe(404)

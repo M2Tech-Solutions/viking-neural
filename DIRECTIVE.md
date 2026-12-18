@@ -1,4 +1,4 @@
-# DIRECTIVE — viking-neural v0.5.0
+# DIRECTIVE — viking-neural v0.5.1
 
 ## 1. Goal & User Story
 
@@ -48,6 +48,14 @@ Demande du propriétaire (mémoire technique, style direct) :
   paroi lointaine reste pâle (lecture « demi-lune ») ; contraste de
   profondeur atténué (plancher de taille 0,75, alpha 0,62+0,38s, liens
   plancher 0,55) et caméra reculée (fit ×2,4).
+- v0.5.1 (signalement : « les réglages ne changent plus rien ») : le cache
+  carte (10 min, mémoire + fichier) est étiqueté avec une EMPREINTE des
+  réglages (`fp` = réglages canoniques) — tout changement de réglage invalide
+  le cache au prochain chargement de la carte, même sans Rafraîchir (le
+  bouton force toujours `refresh=1`) ; l'empreinte voyage dans la charge
+  `/api/graph` ; un cache périmé (passerelle morte) ne porte pas
+  d'empreinte → chaque requête retente la passerelle. Test de régression :
+  réglages A → B sans refresh ⇒ empreinte différente et reconstruction.
 - v0.5.0 (nouvelle demande du propriétaire) : **panneau « Affichage »** dans
   le HUD gauche — interrupteurs : étiquettes (aucune étiquette quand coupé,
   même pour le nœud actif — l'inspection donne le détail), décor (étoiles +

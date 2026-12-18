@@ -6,6 +6,13 @@ lumineux sur fond noir, impulsions d'énergie, étoiles en parallaxe,
 nébuleuses par zone, navigation orbitale et panneau d'inspection avec
 lecture complète.
 
+## Nouveautés 0.5.1
+
+- **Réglages à effet immédiat** : changer `profondeur`, `max_noeuds` ou
+  `sessions_contenu` invalide le cache au prochain chargement de la carte —
+  plus besoin d'attendre les 10 minutes du cache (le bouton Rafraîchir force
+  toujours une reconstruction immédiate).
+
 ## Nouveautés 0.5
 
 - **Panneau « Affichage »** dans le HUD : afficher/masquer les étiquettes, le

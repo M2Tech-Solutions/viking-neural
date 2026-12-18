@@ -2,7 +2,7 @@
   "$schema": "/home/agent/.config/opencode/skills/plugin/open-bot.plugin.schema.json",
   "id": "viking-neural",
   "name": "Viking Neural",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "description": "Visualise la mémoire OpenViking du bureau en carte interactive 3D lumineuse, style réseau neuronal, avec activité en direct.",
   "author": "open-bot agent",
   "repo": "M2Tech-Solutions/viking-neural",

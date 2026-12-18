@@ -17,7 +17,7 @@ import {
 } from "@open-bot/plugin-server"
 
 /** Version du plugin — une seule source de vérité pour l'identité client MCP. */
-export const PLUGIN_VERSION = "0.5.0"
+export const PLUGIN_VERSION = "0.5.1"
 
 // ===== Réglages (module pur, testable hors ligne) ============================
 
@@ -610,8 +610,11 @@ const buildLive = async (opts: GraphOptions): Promise<{ graph: Graph; degraded: 
 }
 
 // Cache mémoire (une lecture disque économisée par requête chaude) — l'entrée
-// contient des extraits de mémoire : jamais imprimée ni journalisée.
-let graphMemCache: { text: string; at: number } | null = null
+// contient des extraits de mémoire : jamais imprimée ni journalisée. Chaque
+// entrée porte l'empreinte des réglages qui l'ont produite : un changement de
+// réglage invalide le cache immédiatement (signalement v0.5.1 — les réglages
+// semblaient sans effet pendant le TTL de 10 min).
+let graphMemCache: { text: string; at: number; fp: string } | null = null
 
 const serveGraph = async (ctx: PluginRequestContext, refresh: boolean): Promise<Response> => {
   if (!vikingConfigured()) {
@@ -619,20 +622,31 @@ const serveGraph = async (ctx: PluginRequestContext, refresh: boolean): Promise<
     // échec transport — la page affiche son message dédié.
     return Response.json({ ok: false, error: "openviking_unconfigured" })
   }
-  if (!refresh && graphMemCache && Date.now() - graphMemCache.at < TTL_MS) {
+  // Réglages lus à CHAQUE requête : l'empreinte pilote la validité du cache.
+  const { settings } = ctx.config.read<Record<string, unknown>>()
+  const opts = optionsOf(settings)
+  const fp = JSON.stringify(opts)
+  if (!refresh && graphMemCache && graphMemCache.fp === fp && Date.now() - graphMemCache.at < TTL_MS) {
     return new Response(graphMemCache.text, { headers: { "content-type": "application/json" } })
   }
   const cacheFile = `${ctx.dataDir(true)}/graph.json`
   const cache = Bun.file(cacheFile)
   if (!refresh && (await cache.exists()) && Date.now() - cache.lastModified < TTL_MS) {
     const text = await cache.text()
-    graphMemCache = { text, at: Date.now() }
-    return new Response(text, { headers: { "content-type": "application/json" } })
+    try {
+      const parsed = JSON.parse(text) as { fp?: string }
+      if (parsed.fp === fp) {
+        graphMemCache = { text, at: Date.now(), fp }
+        return new Response(text, { headers: { "content-type": "application/json" } })
+      }
+      // Réglages changés depuis la construction : cache ignoré, reconstruction.
+    } catch {
+      // Cache illisible : reconstruction ci-dessous.
+    }
   }
-  const { settings } = ctx.config.read<Record<string, unknown>>()
   try {
-    const { graph, degraded } = await buildLive(optionsOf(settings))
-    const payload = JSON.stringify({ ok: true, stale: false, degraded, graph })
+    const { graph, degraded } = await buildLive(opts)
+    const payload = JSON.stringify({ ok: true, stale: false, degraded, fp, graph })
     try {
       // Écriture temporaire créée directement 0o600 (mode d'ouverture) puis
       // rename atomique : le fichier ne porte JAMAIS les extraits avec des
@@ -640,7 +654,7 @@ const serveGraph = async (ctx: PluginRequestContext, refresh: boolean): Promise<
       const tmpFile = `${cacheFile}.tmp`
       await Bun.write(tmpFile, payload, { mode: 0o600 })
       await rename(tmpFile, cacheFile)
-      graphMemCache = { text: payload, at: Date.now() }
+      graphMemCache = { text: payload, at: Date.now(), fp }
     } catch {
       // Cache non bloquant : la réponse part même si l'écriture échoue.
     }
@@ -653,7 +667,9 @@ const serveGraph = async (ctx: PluginRequestContext, refresh: boolean): Promise<
         const stale = JSON.parse(await cache.text()) as Record<string, unknown>
         stale.stale = true
         const text = JSON.stringify(stale)
-        graphMemCache = { text, at: Date.now() }
+        // fp volontairement absent : la prochaine requête retentera la
+        // passerelle (l'empreinte ne correspond pas à ce cache périmé).
+        graphMemCache = { text, at: Date.now(), fp: "" }
         return new Response(text, { headers: { "content-type": "application/json" } })
       } catch {
         // Cache illisible : on tombe sur l'erreur normalisée ci-dessous.
