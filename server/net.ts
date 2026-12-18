@@ -149,12 +149,14 @@ export function createEngine(
   }
 
   // Projections écran (CSS px) en tableaux typés — ramassage de clic, arêtes,
-  // impulsions et étiquettes lisent ici, zéro Map par trame.
+  // impulsions et étiquettes lisent ici, zéro Map par trame. Les valeurs sont
+  // RELATIVES au centre de la vue (view.x/.y les ramènent en CSS absolu).
   const N = nodes.length
   const px = new Float32Array(N)
   const py = new Float32Array(N)
   const ps = new Float32Array(N)
   const pd = new Float32Array(N)
+  const view = { x: 0, y: 0 }
 
   // Champ d'étoiles en parallaxe : sphère lointaine, scintillement déterministe.
   const stars = Array.from({ length: 140 }, (_, i) => {
@@ -472,6 +474,8 @@ export function createEngine(
     const h = canvas.height
     const cx = w / (2 * dpr)
     const cy = h / (2 * dpr)
+    view.x = cx
+    view.y = cy
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
     ctx.fillStyle = rgba(pal.canvas, 1)
     ctx.fillRect(0, 0, cx * 2, cy * 2)
@@ -705,7 +709,8 @@ export function createEngine(
     for (let i = 0; i < nodes.length; i++) {
       const n = nodes[i]
       if (!n) continue
-      const d = Math.hypot((px[i] ?? 0) - pxc, (py[i] ?? 0) - pyc)
+      // px/py sont relatifs au centre de la vue : repasser en CSS absolu.
+      const d = Math.hypot(view.x + (px[i] ?? 0) - pxc, view.y + (py[i] ?? 0) - pyc)
       const reach = Math.max(10, 8 * (ps[i] ?? 1))
       if (d < reach && d < bd) {
         best = n
